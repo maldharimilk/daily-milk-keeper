@@ -35,6 +35,7 @@ import { translateMonthName } from "@/lib/dayUtils";
 import { generateCustomerBillPDF } from "@/lib/pdfGenerator";
 import EditCustomerDialog from "@/components/EditCustomerDialog";
 import FillMonthEntriesDialog from "@/components/FillMonthEntriesDialog";
+import EditMonthEntriesDialog from "@/components/EditMonthEntriesDialog";
 import EditDayEntryDialog from "@/components/EditDayEntryDialog";
 import type { MonthlyDayClick } from "@/components/MonthlyTable";
 import { getCustomerPriceForMonth, hasUpcomingPriceChange } from "@/lib/priceUtils";
@@ -594,7 +595,14 @@ const CustomerDetail = () => {
         <Card>
           <CardHeader className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 sm:gap-0 pb-3 px-4 sm:px-6 pt-4 sm:pt-6">
             <CardTitle className="font-heading text-base sm:text-lg text-center sm:text-left">{t("detail.monthlyRecord")}</CardTitle>
-            <div className="flex flex-col sm:flex-row items-center justify-center gap-2">
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-2 flex-wrap">
+              <EditMonthEntriesDialog
+                customer={customer}
+                year={currentDate.getFullYear()}
+                month={currentDate.getMonth()}
+                existingEntries={entries}
+                onSaved={loadData}
+              />
               <FillMonthEntriesDialog
                 customer={customer}
                 year={currentDate.getFullYear()}
@@ -617,7 +625,7 @@ const CustomerDetail = () => {
           </CardHeader>
           <CardContent className="p-2 sm:p-6 space-y-2">
             <p className="text-xs text-muted-foreground text-center sm:text-left px-1">
-              {t("detail.tapDayToEdit")}
+              {t("detail.editMonthHint")}
             </p>
             <MonthlyTable
               entries={entries}
