@@ -253,7 +253,10 @@ export const translations = {
     "detail.fillMonth": "Fill whole month",
     "detail.fillMonthDesc": "Add default milk for all days at once",
     "detail.fillMonthTapHoliday": "Tap a day to mark holiday (no milk that day)",
-    "detail.fillOnlyEmptyDays": "Only fill days that have no entry yet",
+    "detail.fillApplyDefaultAll": "Set ALL days to default ({morning}L morning)",
+    "detail.fillOnlyEmptyDays": "Only fill days that have no entry yet (keep saved days)",
+    "detail.fillOverwriteHint":
+      "All days below use default liters. Tap a day for holiday. Then save.",
     "detail.fillMonthSave": "Save month",
     "detail.fillMonthSaved": "Month saved",
     "detail.fillMonthSavedDesc": "{count} days saved for this customer",
@@ -825,7 +828,10 @@ export const translations = {
     "detail.fillMonth": "આખો મહિનો ભરો",
     "detail.fillMonthDesc": "બધા દિવસો માટે એકસાથે ડિફોલ્ટ દૂધ ઉમેરો",
     "detail.fillMonthTapHoliday": "રજા માટે દિવસ પર ટેપ કરો (તે દિવસે દૂધ નહીં)",
-    "detail.fillOnlyEmptyDays": "ફક્ત ખાલી દિવસો ભરો (જે પહેલેથી સાચવેલા નથી)",
+    "detail.fillApplyDefaultAll": "બધા દિવસો ડિફોલ્ટ પર સેટ કરો ({morning}L સવાર)",
+    "detail.fillOnlyEmptyDays": "ફક્ત ખાલી દિવસો ભરો (સાચવેલા દિવસો યથાવત)",
+    "detail.fillOverwriteHint":
+      "નીચે બધા દિવસો ડિફોલ્ટ લિટર દેખાશે. રજા માટે દિવસ ટેપ કરો, પછી સાચવો.",
     "detail.fillMonthSave": "મહિનો સાચવો",
     "detail.fillMonthSaved": "મહિનો સાચવાયો",
     "detail.fillMonthSavedDesc": "આ ગ્રાહક માટે {count} દિવસ સાચવાયા",

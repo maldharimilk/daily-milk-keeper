@@ -75,7 +75,7 @@ const FillMonthEntriesDialog = ({
     return `${m} ${formatNumber(year, language)}`;
   }, [year, month, language]);
 
-  const initRows = () => {
+  const initRows = (onlyEmpty: boolean) => {
     const daysInMonth = getDaysInMonth(new Date(year, month));
     const monthStart = startOfMonth(new Date(year, month));
     const next: MonthDayRow[] = [];
@@ -85,7 +85,7 @@ const FillMonthEntriesDialog = ({
       const dateStr = format(date, "yyyy-MM-dd");
       const existing = existingEntries.find((e) => e.date === dateStr);
 
-      if (existing) {
+      if (existing && onlyEmpty) {
         const n = normalizeEntry(existing, customer);
         next.push({
           dateStr,
@@ -94,6 +94,18 @@ const FillMonthEntriesDialog = ({
           morningLtr: n.morningLtr,
           eveningLtr: n.eveningLtr,
           isHoliday: n.totalLtr === 0,
+          hadExisting: true,
+        });
+      } else if (existing && !onlyEmpty) {
+        const n = normalizeEntry(existing, customer);
+        const isHoliday = n.totalLtr === 0;
+        next.push({
+          dateStr,
+          day: i + 1,
+          dayName: translateDayName(format(date, "EEE"), language),
+          morningLtr: isHoliday ? 0 : defaultMorning,
+          eveningLtr: isHoliday ? 0 : defaultEvening,
+          isHoliday,
           hadExisting: true,
         });
       } else {
@@ -112,8 +124,13 @@ const FillMonthEntriesDialog = ({
   };
 
   useEffect(() => {
-    if (open) initRows();
+    if (open) initRows(fillOnlyEmpty);
   }, [open, customer.id, year, month, existingEntries.length]);
+
+  const applyDefaultToAllDays = () => {
+    setFillOnlyEmpty(false);
+    initRows(false);
+  };
 
   const toggleHoliday = (dateStr: string) => {
     setRows((prev) =>
@@ -252,16 +269,38 @@ const FillMonthEntriesDialog = ({
           <p className="text-muted-foreground">{t("detail.fillMonthTapHoliday")}</p>
         </div>
 
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          className="w-full"
+          onClick={applyDefaultToAllDays}
+        >
+          {t("detail.fillApplyDefaultAll").replace(
+            "{morning}",
+            formatDecimal(defaultMorning, language)
+          )}
+        </Button>
+
         <div className="flex items-center gap-2">
           <Checkbox
             id="fill-only-empty"
             checked={fillOnlyEmpty}
-            onCheckedChange={(v) => setFillOnlyEmpty(v === true)}
+            onCheckedChange={(v) => {
+              const onlyEmpty = v === true;
+              setFillOnlyEmpty(onlyEmpty);
+              initRows(onlyEmpty);
+            }}
           />
           <Label htmlFor="fill-only-empty" className="text-sm cursor-pointer">
             {t("detail.fillOnlyEmptyDays")}
           </Label>
         </div>
+        {!fillOnlyEmpty && (
+          <p className="text-xs text-amber-700 dark:text-amber-400">
+            {t("detail.fillOverwriteHint")}
+          </p>
+        )}
 
         <div className="flex-1 overflow-y-auto min-h-0 border rounded-lg p-2">
           <div className="grid grid-cols-4 sm:grid-cols-5 gap-1.5">
@@ -273,7 +312,7 @@ const FillMonthEntriesDialog = ({
                 className={`rounded-md border px-1 py-2 text-center text-xs transition-colors ${
                   row.isHoliday
                     ? "border-red-300 bg-red-50 text-red-700 dark:bg-red-950/40"
-                    : row.hadExisting
+                    : fillOnlyEmpty && row.hadExisting
                       ? "border-primary/30 bg-primary/5"
                       : "border-border hover:bg-accent"
                 }`}
