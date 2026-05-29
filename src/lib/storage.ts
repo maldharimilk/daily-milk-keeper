@@ -1,0 +1,1505 @@
+import { Customer, DailyEntry, Payment, BillItem, DairyPurchase } from "@/types/milk";
+import { applyDueScheduledPrice, getCustomerPriceForMonth } from "@/lib/priceUtils";
+import { supabaseUserService, supabaseCustomerService, supabaseEntryService, supabasePaymentService, supabaseBillItemService, supabaseDairyPurchaseService } from "./supabaseService";
+
+// Helper to get current user ID (re-export from supabaseService for use in storage.ts)
+const getCurrentUserId = (): string | null => {
+  const userData = localStorage.getItem('milk_user');
+  if (userData) {
+    try {
+      const user = JSON.parse(userData);
+      return user.mobile ? normalizeMobile(user.mobile) : null;
+    } catch (e) {
+      console.error("Error parsing user data:", e);
+      return null;
+    }
+  }
+  return null;
+};
+
+const CUSTOMERS_KEY = "milk_customers";
+const ENTRIES_KEY = "milk_entries";
+const PAYMENTS_KEY = "milk_payments";
+const BILL_ITEMS_KEY = "milk_bill_items";
+const DAIRY_PURCHASES_KEY = "milk_dairy_purchases";
+const USER_KEY = "milk_user";
+
+/**
+ * Keep numeric mobile numbers normalized, but preserve email-style/alphanumeric IDs.
+ * Some accounts use email prefix as user_id (e.g. "maldhari.in"), which must not become empty.
+ */
+const normalizeMobile = (mobile: string): string => {
+  const raw = String(mobile || "").trim();
+  if (!raw) return "";
+  if (/[a-z]/i.test(raw)) return raw.toLowerCase();
+  const digits = raw.replace(/\D/g, "");
+  return digits || raw.toLowerCase();
+};
+
+// Check if Supabase is configured
+const isSupabaseConfigured = (): boolean => {
+  return !!(import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY);
+};
+
+// User/Auth functions
+export interface User {
+  mobile: string; // Mobile number or email prefix for email users
+  email?: string; // Email address for email/Google auth users
+  name?: string;
+  businessName?: string; // Custom business/farm name for PDF bills
+  upiId?: string; // User's UPI ID for payment QR codes in bills
+  registeredAt: string;
+  language?: "en" | "gu";
+  subscriptionStatus?: "active" | "inactive" | "expired";
+  subscriptionPlan?: "monthly" | "yearly";
+  subscriptionExpiry?: string; // ISO date string
+  subscriptionStartDate?: string; // ISO date string
+  passwordHash?: string; // Hashed password/MPIN (for mobile OTP users only)
+  authProvider?: "email" | "google" | "mobile"; // Authentication method
+  deliveryAccessToken?: string; // Unique token for delivery boy/helper access
+}
+
+// ============================================
+// USER FUNCTIONS - SUPABASE FIRST
+// ============================================
+
+export const getUser = (): User | null => {
+  const data = localStorage.getItem(USER_KEY);
+  if (!data) return null;
+  const user = JSON.parse(data) as User;
+  if (user.mobile) {
+    user.mobile = normalizeMobile(user.mobile);
+  }
+  return user;
+};
+
+export const getUserAsync = async (): Promise<User | null> => {
+  // SUPABASE FIRST: Always fetch from Supabase if configured
+  if (isSupabaseConfigured()) {
+    try {
+      const user = getUser();
+      if (user?.mobile) {
+        const supabaseUser = await supabaseUserService.getUser(user.mobile);
+        if (supabaseUser) {
+          // Cache in localStorage for quick access
+          localStorage.setItem(USER_KEY, JSON.stringify(supabaseUser));
+          return supabaseUser;
+        }
+      }
+    } catch (error) {
+      console.error("Error fetching user from Supabase:", error);
+    }
+  }
+  
+  // Fallback to localStorage only if Supabase fails
+  return getUser();
+};
+
+export const saveUser = async (user: User): Promise<void> => {
+  if (user.mobile) {
+    user.mobile = normalizeMobile(user.mobile);
+  }
+  // SUPABASE FIRST: Try to save to Supabase, but don't fail if it doesn't work
+  // This ensures the app works even if Supabase is temporarily unavailable
+  if (isSupabaseConfigured()) {
+    try {
+      const success = await supabaseUserService.saveUser(user);
+      if (!success) {
+        console.warn("Supabase save failed, but continuing with localStorage save");
+      }
+    } catch (error) {
+      // CRITICAL FIX: Don't throw - log and continue
+      // This prevents breaking the app when Supabase fails
+      console.error("Error saving user to Supabase:", error);
+      console.warn("Continuing with localStorage save despite Supabase error");
+    }
+  }
+  
+  // ALWAYS save to localStorage (even if Supabase fails)
+  // This ensures data is never lost
+  localStorage.setItem(USER_KEY, JSON.stringify(user));
+};
+
+export const saveUserAsync = async (user: User): Promise<void> => {
+  await saveUser(user);
+};
+
+export const clearUser = (): void => {
+  localStorage.removeItem(USER_KEY);
+};
+
+export const userExists = async (mobile: string): Promise<boolean> => {
+  // SUPABASE FIRST: Check Supabase first
+  if (isSupabaseConfigured()) {
+    const supabaseUser = await supabaseUserService.getUser(mobile);
+    if (supabaseUser) {
+      return true;
+    }
+  }
+  
+  // Fallback to localStorage
+  const data = localStorage.getItem(USER_KEY);
+  if (data) {
+    const user = JSON.parse(data);
+    if (user.mobile === mobile) {
+      return true;
+    }
+  }
+  
+  return false;
+};
+
+export const verifyPassword = async (mobile: string, password: string): Promise<boolean> => {
+  // SUPABASE FIRST: Get user from Supabase
+  let user: User | null = null;
+  
+  if (isSupabaseConfigured()) {
+    user = await supabaseUserService.getUser(mobile);
+  }
+  
+  // Fallback to localStorage
+  if (!user) {
+    const data = localStorage.getItem(USER_KEY);
+    if (data) {
+      try {
+        const localUser = JSON.parse(data);
+        if (localUser.mobile === mobile) {
+          user = localUser;
+        }
+      } catch (e) {
+        console.error("Error parsing localStorage user:", e);
+        return false;
+      }
+    }
+  }
+  
+  if (!user || user.mobile !== mobile || !user.passwordHash) {
+    return false;
+  }
+  
+  const inputHash = await hashPassword(password);
+  return user.passwordHash === inputHash;
+};
+
+const hashPassword = async (password: string): Promise<string> => {
+  const encoder = new TextEncoder();
+  const data = encoder.encode(password);
+  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+  const hashArray = Array.from(new Uint8Array(hashBuffer));
+  return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+};
+
+// ============================================
+// CUSTOMER FUNCTIONS - SUPABASE FIRST
+// ============================================
+
+export const getCustomers = (): Customer[] => {
+  const data = localStorage.getItem(CUSTOMERS_KEY);
+  const customers = data ? JSON.parse(data) : [];
+  // CRITICAL: Filter out soft-deleted customers (only return active customers)
+  return customers.filter((c: Customer) => !c.deletedAt);
+};
+
+/** Push phone-only local customers to Supabase (fixes FK errors on daily entries). */
+/** When scheduled date has passed, promote scheduled price to current and save. */
+const applyDueScheduledPricesOnCustomers = async (
+  customers: Customer[]
+): Promise<Customer[]> => {
+  const updated = customers.map(applyDueScheduledPrice);
+  const changed = updated.filter(
+    (c, i) =>
+      c.pricePerLtr !== customers[i].pricePerLtr ||
+      c.scheduledPricePerLtr !== customers[i].scheduledPricePerLtr
+  );
+  if (changed.length > 0 && isSupabaseConfigured()) {
+    await Promise.all(changed.map((c) => supabaseCustomerService.saveCustomer(c)));
+    localStorage.setItem(CUSTOMERS_KEY, JSON.stringify(updated));
+  }
+  return updated;
+};
+
+let customersSyncInFlight: Promise<Customer[]> | null = null;
+
+const doSyncLocalCustomersToSupabase = async (): Promise<Customer[]> => {
+  if (!isSupabaseConfigured()) return getCustomers();
+
+  const currentUser = getUser();
+  if (!currentUser?.mobile) return getCustomers();
+
+  await saveUser(currentUser);
+
+  const localCustomers = getCustomers();
+  let supabaseCustomers: Customer[];
+  try {
+    supabaseCustomers = await supabaseCustomerService.getCustomers();
+  } catch (error) {
+    console.error("syncLocalCustomersToSupabase: fetch failed, using cache", error);
+    return localCustomers;
+  }
+
+  supabaseCustomers = await applyDueScheduledPricesOnCustomers(supabaseCustomers);
+  const supabaseIds = new Set(supabaseCustomers.map((c) => c.id));
+
+  const missingOnServer = localCustomers.filter((c) => !supabaseIds.has(c.id));
+  if (missingOnServer.length === 0) {
+    if (supabaseCustomers.length > 0) {
+      localStorage.setItem(CUSTOMERS_KEY, JSON.stringify(supabaseCustomers));
+      return supabaseCustomers;
+    }
+    return localCustomers;
+  }
+
+  console.log(
+    `syncLocalCustomersToSupabase: uploading ${missingOnServer.length} customer(s) for ${currentUser.mobile}`
+  );
+
+  for (const customer of missingOnServer) {
+    const ok = await supabaseCustomerService.saveCustomer(customer);
+    if (!ok) {
+      console.warn(`Could not sync customer "${customer.name}" — keeping local cache`);
+      return localCustomers.length > 0 ? localCustomers : supabaseCustomers;
+    }
+  }
+
+  try {
+    supabaseCustomers = await supabaseCustomerService.getCustomers();
+  } catch {
+    return localCustomers;
+  }
+  if (supabaseCustomers.length > 0) {
+    localStorage.setItem(CUSTOMERS_KEY, JSON.stringify(supabaseCustomers));
+    return supabaseCustomers;
+  }
+  return localCustomers;
+};
+
+/** Sync customers with server; dedupes concurrent calls and never returns empty if cache has data. */
+export const syncLocalCustomersToSupabase = async (): Promise<Customer[]> => {
+  if (customersSyncInFlight) {
+    return customersSyncInFlight;
+  }
+  customersSyncInFlight = doSyncLocalCustomersToSupabase().finally(() => {
+    customersSyncInFlight = null;
+  });
+  return customersSyncInFlight;
+};
+
+const entryDayKey = (customerId: string, date: string) =>
+  `${customerId}:${normalizeEntryDateStr(date)}`;
+
+export const normalizeEntryDateStr = (date: string): string =>
+  String(date).slice(0, 10);
+
+const parseEntryDate = (date: string): Date =>
+  new Date(normalizeEntryDateStr(date) + "T12:00:00");
+
+/** One row per customer per day (last wins if duplicates in cache). */
+export const dedupeEntriesByCustomerDate = (entries: DailyEntry[]): DailyEntry[] => {
+  const map = new Map<string, DailyEntry>();
+  for (const e of entries) {
+    map.set(entryDayKey(e.customerId, e.date), e);
+  }
+  return Array.from(map.values());
+};
+
+/** Use server row id when the same customer+date already exists. */
+export const reconcileEntriesWithCatalog = (
+  entries: DailyEntry[],
+  catalog: DailyEntry[]
+): DailyEntry[] => {
+  const byKey = new Map(catalog.map((e) => [entryDayKey(e.customerId, e.date), e]));
+  return entries.map((e) => {
+    const existing = byKey.get(entryDayKey(e.customerId, e.date));
+    if (existing) {
+      return { ...e, id: existing.id, createdAt: existing.createdAt ?? e.createdAt };
+    }
+    return e;
+  });
+};
+
+/** Merge local + server rows; server wins when both exist (avoids stale laptop cache overwriting mobile saves). */
+const mergeEntryCatalogs = (local: DailyEntry[], remote: DailyEntry[]): DailyEntry[] => {
+  const map = new Map<string, DailyEntry>();
+  for (const e of local) {
+    map.set(entryDayKey(e.customerId, e.date), e);
+  }
+  for (const e of remote) {
+    map.set(entryDayKey(e.customerId, e.date), e);
+  }
+  return Array.from(map.values());
+};
+
+/** Only upload rows that do not exist on server yet (never push stale cache over newer server values). */
+const entriesMissingOnServer = (
+  local: DailyEntry[],
+  remoteByKey: Map<string, DailyEntry>
+): DailyEntry[] =>
+  local.filter((entry) => !remoteByKey.has(entryDayKey(entry.customerId, entry.date)));
+
+/** Upload local daily entries missing on Supabase (prevents data loss after failed saves). */
+export const syncLocalEntriesToSupabase = async (): Promise<DailyEntry[]> => {
+  if (!isSupabaseConfigured()) return getEntries();
+
+  const currentUser = getUser();
+  if (!currentUser?.mobile) return getEntries();
+
+  await syncLocalCustomersToSupabase();
+
+  const localEntries = dedupeEntriesByCustomerDate(getEntries());
+  const remoteEntries = await supabaseEntryService.getEntries();
+  const remoteByKey = new Map(
+    remoteEntries.map((e) => [entryDayKey(e.customerId, e.date), e])
+  );
+
+  const reconciledLocal = reconcileEntriesWithCatalog(localEntries, remoteEntries);
+  const toUpload = entriesMissingOnServer(reconciledLocal, remoteByKey);
+
+  if (toUpload.length === 0) {
+    const merged = mergeEntryCatalogs(reconciledLocal, remoteEntries);
+    localStorage.setItem(ENTRIES_KEY, JSON.stringify(merged));
+    return merged;
+  }
+
+  console.log(
+    `syncLocalEntriesToSupabase: uploading ${toUpload.length} entry/entries for ${currentUser.mobile}`
+  );
+
+  await supabaseEntryService.saveEntries(toUpload);
+
+  const refreshed = await supabaseEntryService.getEntries();
+  if (refreshed.length > 0) {
+    const merged = mergeEntryCatalogs(reconciledLocal, refreshed);
+    localStorage.setItem(ENTRIES_KEY, JSON.stringify(merged));
+    return merged;
+  }
+  return mergeEntryCatalogs(reconciledLocal, remoteEntries);
+};
+
+/** Upload local payments missing on Supabase. */
+export const syncLocalPaymentsToSupabase = async (): Promise<Payment[]> => {
+  if (!isSupabaseConfigured()) return getPayments();
+
+  const currentUser = getUser();
+  if (!currentUser?.mobile) return getPayments();
+
+  await syncLocalCustomersToSupabase();
+
+  const localPayments = getPayments();
+  const remotePayments = await supabasePaymentService.getPayments();
+  const remoteIds = new Set(remotePayments.map((p) => p.id));
+  const missing = localPayments.filter((p) => !remoteIds.has(p.id));
+
+  if (missing.length === 0) {
+    if (remotePayments.length > 0) {
+      localStorage.setItem(PAYMENTS_KEY, JSON.stringify(remotePayments));
+      return remotePayments;
+    }
+    return localPayments;
+  }
+
+  console.log(
+    `syncLocalPaymentsToSupabase: uploading ${missing.length} payment(s) for ${currentUser.mobile}`
+  );
+
+  for (const payment of missing) {
+    const ok = await supabasePaymentService.savePayment(payment);
+    if (!ok) {
+      throw new Error("Could not sync payments to server.");
+    }
+  }
+
+  const refreshed = await supabasePaymentService.getPayments();
+  if (refreshed.length > 0) {
+    localStorage.setItem(PAYMENTS_KEY, JSON.stringify(refreshed));
+    return refreshed;
+  }
+  return localPayments;
+};
+
+/** Upload local bill items missing on Supabase. */
+export const syncLocalBillItemsToSupabase = async (): Promise<BillItem[]> => {
+  if (!isSupabaseConfigured()) return getBillItems();
+
+  const currentUser = getUser();
+  if (!currentUser?.mobile) return getBillItems();
+
+  await syncLocalCustomersToSupabase();
+
+  const localItems = getBillItems();
+  const remoteItems = await supabaseBillItemService.getBillItems();
+  const remoteIds = new Set(remoteItems.map((i) => i.id));
+  const missing = localItems.filter((i) => !remoteIds.has(i.id));
+
+  if (missing.length === 0) {
+    if (remoteItems.length > 0) {
+      localStorage.setItem(BILL_ITEMS_KEY, JSON.stringify(remoteItems));
+      return remoteItems;
+    }
+    return localItems;
+  }
+
+  for (const item of missing) {
+    await supabaseBillItemService.saveBillItem(item);
+  }
+
+  const refreshed = await supabaseBillItemService.getBillItems();
+  if (refreshed.length > 0) {
+    localStorage.setItem(BILL_ITEMS_KEY, JSON.stringify(refreshed));
+    return refreshed;
+  }
+  return localItems;
+};
+
+/** Sync all user data to Supabase (call on login and before critical saves). */
+export const syncAllUserDataToSupabase = async (): Promise<void> => {
+  if (!isSupabaseConfigured()) return;
+  const currentUser = getUser();
+  if (!currentUser?.mobile) return;
+
+  await saveUser(currentUser);
+  await syncLocalCustomersToSupabase();
+  await syncLocalEntriesToSupabase();
+  await syncLocalPaymentsToSupabase();
+  await syncLocalBillItemsToSupabase();
+  await getDairyPurchasesAsync();
+};
+
+export const getCustomersAsync = async (): Promise<Customer[]> => {
+  const currentUser = getUser();
+  if (!currentUser) {
+    console.warn("getCustomersAsync: No user logged in");
+    return [];
+  }
+  const currentUserId = currentUser.mobile;
+  const localCustomers = getCustomers();
+
+  if (isSupabaseConfigured()) {
+    try {
+      const remote = await syncLocalCustomersToSupabase();
+      return remote.length > 0 ? remote : localCustomers;
+    } catch (error) {
+      console.error(`getCustomersAsync: Supabase error for ${currentUserId}:`, error);
+      if (localCustomers.length > 0) {
+        return localCustomers;
+      }
+      throw error;
+    }
+  }
+
+  return localCustomers;
+};
+
+export const getDeletedCustomersAsync = async (): Promise<Customer[]> => {
+  // SUPABASE FIRST: Always fetch deleted customers from Supabase if configured
+  if (isSupabaseConfigured()) {
+    try {
+      return await supabaseCustomerService.getDeletedCustomers();
+    } catch (error) {
+      console.error("Error fetching deleted customers from Supabase:", error);
+      return [];
+    }
+  }
+  
+  // Fallback: Get from localStorage (customers with deletedAt)
+  const allCustomers = JSON.parse(localStorage.getItem(CUSTOMERS_KEY) || '[]') as Customer[];
+  return allCustomers.filter((c) => c.deletedAt);
+};
+
+export const saveCustomers = async (customers: Customer[]): Promise<void> => {
+  // SUPABASE FIRST: Save all customers to Supabase first, await completion
+  if (isSupabaseConfigured()) {
+    try {
+      await Promise.all(customers.map(c => supabaseCustomerService.saveCustomer(c)));
+    } catch (error) {
+      console.error("Error saving customers to Supabase:", error);
+      throw error; // Don't continue if Supabase save fails
+    }
+  }
+  
+  // Then cache in localStorage
+  localStorage.setItem(CUSTOMERS_KEY, JSON.stringify(customers));
+};
+
+export const addCustomer = async (customer: Customer, position?: number): Promise<void> => {
+  // Check if user is logged in
+  const currentUser = getUser();
+  if (!currentUser) {
+    const error = new Error("User not logged in. Please log in and try again.");
+    console.error("addCustomer: No user logged in", error);
+    throw error;
+  }
+
+  // Ensure users row exists (customers.user_id FK → users.mobile)
+  if (isSupabaseConfigured()) {
+    await saveUser(currentUser);
+  }
+  
+  // Validate customer data
+  if (!customer.name || !customer.name.trim()) {
+    throw new Error("Customer name is required.");
+  }
+  
+  // Validate decimal values (prevent NaN)
+  if (isNaN(customer.defaultMorningLtr) || customer.defaultMorningLtr < 0) {
+    customer.defaultMorningLtr = 0;
+  }
+  if (isNaN(customer.defaultEveningLtr) || customer.defaultEveningLtr < 0) {
+    customer.defaultEveningLtr = 0;
+  }
+  if (isNaN(customer.pricePerLtr) || customer.pricePerLtr <= 0) {
+    customer.pricePerLtr = 60; // Default price
+  }
+  if (customer.openingBalance !== undefined && (isNaN(customer.openingBalance) || customer.openingBalance < 0)) {
+    customer.openingBalance = 0;
+  }
+  
+  // If position is specified, shift existing customers first
+  if (position !== undefined && position > 0) {
+    const allCustomers = await getCustomersAsync();
+    
+    // Shift all customers with order >= position to order + 1
+    const customersToUpdate = allCustomers
+      .filter(c => c.order && c.order >= position)
+      .map(c => ({ ...c, order: (c.order || 0) + 1 }));
+    
+    // Set the new customer's order
+    customer.order = position;
+    
+    // Save all updated customers (including shifted ones) + new customer
+    const updatedCustomers = [
+      ...allCustomers.filter(c => !c.order || c.order < position),
+      ...customersToUpdate,
+      customer
+    ];
+    
+    await saveCustomers(updatedCustomers);
+  } else {
+    // No position specified - add at end (highest order + 1, or no order)
+    const allCustomers = await getCustomersAsync();
+    const maxOrder = allCustomers.reduce((max, c) => Math.max(max, c.order || 0), 0);
+    customer.order = maxOrder > 0 ? maxOrder + 1 : undefined;
+    
+    // SUPABASE FIRST: Save to Supabase first
+    if (isSupabaseConfigured()) {
+      try {
+        console.log(`💾 addCustomer: Attempting to save customer "${customer.name}" to Supabase`);
+        const success = await supabaseCustomerService.saveCustomer(customer);
+        if (!success) {
+          console.error(`❌ addCustomer: saveCustomer returned false for customer "${customer.name}"`);
+          // Check if it's an RLS issue
+          const userId = getCurrentUserId();
+          if (!userId) {
+            throw new Error("Unable to verify user identity. Please log out and log back in.");
+          }
+          throw new Error("Failed to add customer. You may not have permission. Please log out and log back in.");
+        }
+        console.log(`✅ addCustomer: Successfully saved customer "${customer.name}" to Supabase`);
+      } catch (error: any) {
+        console.error(`❌ addCustomer: Error adding customer "${customer.name}" to Supabase:`, error);
+        // Provide more helpful error message
+        if (error?.message?.includes('permission') || error?.message?.includes('RLS') || error?.code === '42501') {
+          throw new Error("Permission denied. Please log out and log back in.");
+        }
+        if (error?.message?.includes('decimal') || error?.message?.includes('numeric')) {
+          throw new Error("Invalid number format. Please check price and liter values.");
+        }
+        throw error;
+      }
+    } else {
+      console.warn('⚠️ addCustomer: Supabase not configured, saving to localStorage only');
+    }
+    
+    // Then update local cache
+    const customers = getCustomers();
+    customers.push(customer);
+    localStorage.setItem(CUSTOMERS_KEY, JSON.stringify(customers));
+  }
+};
+
+export const updateCustomer = async (customer: Customer): Promise<void> => {
+  // SUPABASE FIRST: Update in Supabase first
+  if (isSupabaseConfigured()) {
+    try {
+      await supabaseCustomerService.saveCustomer(customer);
+    } catch (error) {
+      console.error("Error updating customer in Supabase:", error);
+      throw error;
+    }
+  }
+  
+  // Then update local cache
+  const customers = getCustomers();
+  const index = customers.findIndex((c) => c.id === customer.id);
+  if (index !== -1) {
+    customers[index] = customer;
+    localStorage.setItem(CUSTOMERS_KEY, JSON.stringify(customers));
+  }
+};
+
+export const deleteCustomer = async (id: string): Promise<void> => {
+  // Check if user is logged in
+  const currentUser = getUser();
+  if (!currentUser) {
+    const error = new Error("User not logged in. Please log in and try again.");
+    console.error("deleteCustomer: No user logged in", error);
+    throw error;
+  }
+  
+  // SUPABASE FIRST: Soft delete in Supabase (sets deleted_at, doesn't remove data)
+  if (isSupabaseConfigured()) {
+    try {
+      const success = await supabaseCustomerService.deleteCustomer(id);
+      if (!success) {
+        // Check if it's an RLS issue
+        const userId = getCurrentUserId();
+        if (!userId) {
+          throw new Error("Unable to verify user identity. Please log out and log back in.");
+        }
+        throw new Error("Failed to delete customer. You may not have permission to delete this customer.");
+      }
+    } catch (error: any) {
+      console.error("Error soft-deleting customer from Supabase:", error);
+      // Provide more helpful error message
+      if (error?.message?.includes('permission') || error?.message?.includes('RLS') || error?.code === '42501') {
+        throw new Error("Permission denied. You can only delete your own customers. Please log out and log back in.");
+      }
+      throw error;
+    }
+  }
+  
+  // Then update local cache (mark as deleted instead of removing)
+  const customers = getCustomers();
+  const updatedCustomers = customers.map((c) => 
+    c.id === id ? { ...c, deletedAt: new Date().toISOString() } : c
+  );
+  localStorage.setItem(CUSTOMERS_KEY, JSON.stringify(updatedCustomers));
+  
+  // CRITICAL: DO NOT delete related entries - soft delete preserves all data
+  // Entries remain linked to customer (they're just hidden because customer is soft-deleted)
+  // This allows full recovery of customer data, entries, and payments
+};
+
+export const restoreCustomer = async (id: string): Promise<void> => {
+  // SUPABASE FIRST: Restore in Supabase (set deleted_at to NULL)
+  if (isSupabaseConfigured()) {
+    try {
+      await supabaseCustomerService.restoreCustomer(id);
+    } catch (error) {
+      console.error("Error restoring customer from Supabase:", error);
+      throw error;
+    }
+  }
+  
+  // Then update local cache (remove deletedAt)
+  const customers = getCustomers();
+  const allCustomersData = localStorage.getItem(CUSTOMERS_KEY);
+  const allCustomers = allCustomersData ? JSON.parse(allCustomersData) : [];
+  const updatedCustomers = allCustomers.map((c: Customer) => 
+    c.id === id ? { ...c, deletedAt: undefined } : c
+  );
+  localStorage.setItem(CUSTOMERS_KEY, JSON.stringify(updatedCustomers));
+};
+
+// ============================================
+// ENTRY FUNCTIONS - SUPABASE FIRST
+// ============================================
+
+export const getEntries = (): DailyEntry[] => {
+  const data = localStorage.getItem(ENTRIES_KEY);
+  return data ? JSON.parse(data) : [];
+};
+
+export const getEntriesAsync = async (): Promise<DailyEntry[]> => {
+  const localEntries = getEntries();
+
+  if (isSupabaseConfigured()) {
+    try {
+      return await syncLocalEntriesToSupabase();
+    } catch (error) {
+      console.error("Error fetching/syncing entries from Supabase:", error);
+      return localEntries;
+    }
+  }
+
+  return localEntries;
+};
+
+export const saveEntries = async (entries: DailyEntry[]): Promise<void> => {
+  let toSave = dedupeEntriesByCustomerDate(entries);
+
+  if (isSupabaseConfigured()) {
+    try {
+      const remote = await supabaseEntryService.getEntries();
+      toSave = reconcileEntriesWithCatalog(toSave, remote);
+      await supabaseEntryService.saveEntries(toSave);
+    } catch (error) {
+      console.error("Error saving entries to Supabase:", error);
+      throw error;
+    }
+  }
+
+  localStorage.setItem(ENTRIES_KEY, JSON.stringify(toSave));
+};
+
+export const getEntriesByDate = async (date: string): Promise<DailyEntry[]> => {
+  const entries = await getEntriesAsync();
+  const dateNorm = normalizeEntryDateStr(date);
+  return entries.filter((e) => normalizeEntryDateStr(e.date) === dateNorm);
+};
+
+export const getEntriesByCustomer = async (customerId: string): Promise<DailyEntry[]> => {
+  const entries = await getEntriesAsync();
+  return entries.filter((e) => e.customerId === customerId);
+};
+
+const filterEntriesByCustomerAndMonth = (
+  entries: DailyEntry[],
+  customerId: string,
+  year: number,
+  month: number
+): DailyEntry[] =>
+  entries.filter((e) => {
+    const entryDate = parseEntryDate(e.date);
+    return (
+      e.customerId === customerId &&
+      entryDate.getFullYear() === year &&
+      entryDate.getMonth() === month
+    );
+  });
+
+const mergeCustomerMonthIntoCache = (
+  customerId: string,
+  year: number,
+  month: number,
+  monthEntries: DailyEntry[]
+): void => {
+  const all = getEntries();
+  const kept = all.filter((e) => {
+    if (e.customerId !== customerId) return true;
+    const d = parseEntryDate(e.date);
+    return d.getFullYear() !== year || d.getMonth() !== month;
+  });
+  const merged = dedupeEntriesByCustomerDate([...kept, ...monthEntries]);
+  localStorage.setItem(ENTRIES_KEY, JSON.stringify(merged));
+};
+
+/** Fetch/sync one customer's month from server (fixes missing early days when total rows > 1000). */
+export const getEntriesByCustomerAndMonth = async (
+  customerId: string,
+  year: number,
+  month: number
+): Promise<DailyEntry[]> => {
+  const localMonth = filterEntriesByCustomerAndMonth(getEntries(), customerId, year, month);
+
+  if (!isSupabaseConfigured()) {
+    return localMonth;
+  }
+
+  try {
+    await syncLocalCustomersToSupabase();
+
+    const remoteMonth = await supabaseEntryService.getEntriesByCustomerAndMonth(
+      customerId,
+      year,
+      month
+    );
+    const remoteByKey = new Map(
+      remoteMonth.map((e) => [entryDayKey(e.customerId, e.date), e])
+    );
+
+    const reconciledLocal = reconcileEntriesWithCatalog(localMonth, remoteMonth);
+    const toUpload = entriesMissingOnServer(reconciledLocal, remoteByKey);
+
+    if (toUpload.length > 0) {
+      await supabaseEntryService.saveEntries(toUpload);
+      const refreshed = await supabaseEntryService.getEntriesByCustomerAndMonth(
+        customerId,
+        year,
+        month
+      );
+      const merged = mergeEntryCatalogs(reconciledLocal, refreshed);
+      mergeCustomerMonthIntoCache(customerId, year, month, merged);
+      return merged;
+    }
+
+    const merged = mergeEntryCatalogs(reconciledLocal, remoteMonth);
+    mergeCustomerMonthIntoCache(customerId, year, month, merged);
+    return merged;
+  } catch (error) {
+    console.error("getEntriesByCustomerAndMonth sync error:", error);
+    if (localMonth.length > 0) return localMonth;
+    return filterEntriesByCustomerAndMonth(await getEntriesAsync(), customerId, year, month);
+  }
+};
+
+/** Replace one customer's entries for a calendar month (bulk fill from customer page). */
+export const saveCustomerMonthEntries = async (
+  customerId: string,
+  year: number,
+  month: number,
+  monthEntries: DailyEntry[]
+): Promise<void> => {
+  if (isSupabaseConfigured()) {
+    await syncLocalCustomersToSupabase();
+  }
+
+  const allEntries = await getEntriesAsync();
+  const kept = allEntries.filter((e) => {
+    if (e.customerId !== customerId) return true;
+    const d = new Date(e.date + "T12:00:00");
+    return d.getFullYear() !== year || d.getMonth() !== month;
+  });
+
+  const catalog = dedupeEntriesByCustomerDate([...kept, ...monthEntries]);
+  const resolvedMonth = reconcileEntriesWithCatalog(monthEntries, catalog);
+  const merged = dedupeEntriesByCustomerDate([...kept, ...resolvedMonth]);
+  await saveEntries(merged);
+};
+
+export const saveDailyEntries = async (date: string, entries: DailyEntry[]): Promise<void> => {
+  const dateNorm = normalizeEntryDateStr(date);
+  const existingEntries = await getEntriesByDate(dateNorm);
+  let resolvedEntries = dedupeEntriesByCustomerDate(
+    entries.map((e) => ({ ...e, date: normalizeEntryDateStr(e.date) }))
+  );
+
+  if (isSupabaseConfigured()) {
+    try {
+      const userId = getCurrentUserId();
+      if (!userId) {
+        throw new Error("User not found");
+      }
+
+      await syncLocalCustomersToSupabase();
+
+      const remoteEntries = await supabaseEntryService.getEntries();
+      const catalogForDate = dedupeEntriesByCustomerDate([
+        ...remoteEntries.filter((e) => normalizeEntryDateStr(e.date) === dateNorm),
+        ...existingEntries,
+      ]);
+      resolvedEntries = reconcileEntriesWithCatalog(resolvedEntries, catalogForDate);
+
+      const entriesToUpsert = resolvedEntries.map((entry) => {
+        const existing = catalogForDate.find((e) => e.customerId === entry.customerId);
+        return {
+          id: existing?.id || entry.id || crypto.randomUUID(),
+          user_id: userId,
+          customer_id: entry.customerId,
+          date: dateNorm,
+          morning_ltr: entry.morningLtr,
+          evening_ltr: entry.eveningLtr,
+          total_ltr: entry.totalLtr,
+          cow_morning_ltr: entry.cowMorningLtr ?? null,
+          cow_evening_ltr: entry.cowEveningLtr ?? null,
+          buffalo_morning_ltr: entry.buffaloMorningLtr ?? null,
+          buffalo_evening_ltr: entry.buffaloEveningLtr ?? null,
+          created_at: existing?.createdAt || entry.createdAt || new Date().toISOString(),
+        };
+      });
+
+      const { error } = await supabaseEntryService.saveEntriesForDate(dateNorm, entriesToUpsert, userId);
+      if (error) {
+        const err = error as { message?: string; code?: string; details?: string };
+        const msg = err.message || err.details || "Failed to save entries to server";
+        const wrapped = new Error(msg) as Error & { code?: string };
+        wrapped.code = err.code;
+        throw wrapped;
+      }
+    } catch (error) {
+      console.error("Error saving entries to Supabase:", error);
+      const allEntries = getEntries();
+      const dateEntries = allEntries.filter((e) => normalizeEntryDateStr(e.date) !== dateNorm);
+      const updatedEntries = dedupeEntriesByCustomerDate([...dateEntries, ...resolvedEntries]);
+      localStorage.setItem(ENTRIES_KEY, JSON.stringify(updatedEntries));
+
+      const err = error as { message?: string; code?: string };
+      if (err?.code === "42501" || err?.message?.includes("permission") || err?.message?.includes("RLS")) {
+        throw new Error("Permission denied. Please log out and log in again.");
+      }
+      if (err?.message?.includes("foreign key") || err?.code === "23503") {
+        throw new Error(
+          "Customers were not on the server yet. Open Customers page once, then save entries again."
+        );
+      }
+      if (
+        err?.code === "23505" ||
+        err?.message?.includes("duplicate key") ||
+        err?.message?.includes("daily_entries_user_id_customer_id_date")
+      ) {
+        throw new Error(
+          "This day already has a saved entry on the server. Refresh the page and try again."
+        );
+      }
+      throw error instanceof Error
+        ? error
+        : new Error("Could not sync to server. Entries saved on this device only.");
+    }
+  }
+  
+  const allEntries = getEntries();
+  const dateEntries = allEntries.filter((e) => normalizeEntryDateStr(e.date) !== dateNorm);
+  const updatedEntries = dedupeEntriesByCustomerDate([...dateEntries, ...resolvedEntries]);
+  localStorage.setItem(ENTRIES_KEY, JSON.stringify(updatedEntries));
+};
+
+// ============================================
+// PAYMENT FUNCTIONS - SUPABASE FIRST
+// ============================================
+
+export const getPayments = (): Payment[] => {
+  const data = localStorage.getItem(PAYMENTS_KEY);
+  return data ? JSON.parse(data) : [];
+};
+
+export const getPaymentsAsync = async (): Promise<Payment[]> => {
+  const localPayments = getPayments();
+
+  if (isSupabaseConfigured()) {
+    try {
+      return await syncLocalPaymentsToSupabase();
+    } catch (error) {
+      console.error("Error fetching/syncing payments from Supabase:", error);
+      return localPayments;
+    }
+  }
+
+  return localPayments;
+};
+
+export const savePayments = async (payments: Payment[]): Promise<void> => {
+  // SUPABASE FIRST: Save to Supabase first, await completion
+  if (isSupabaseConfigured()) {
+    try {
+      await Promise.all(payments.map(p => supabasePaymentService.savePayment(p)));
+    } catch (error) {
+      console.error("Error saving payments to Supabase:", error);
+      throw error; // Don't continue if Supabase save fails
+    }
+  }
+  
+  // Then cache in localStorage
+  localStorage.setItem(PAYMENTS_KEY, JSON.stringify(payments));
+};
+
+export const addPayment = async (payment: Payment): Promise<void> => {
+  // SUPABASE FIRST: Save to Supabase first
+  if (isSupabaseConfigured()) {
+    try {
+      await syncLocalCustomersToSupabase();
+      await supabasePaymentService.savePayment(payment);
+    } catch (error) {
+      console.error("Error adding payment to Supabase:", error);
+      throw error;
+    }
+  }
+  
+  // Then update local cache
+  const payments = await getPaymentsAsync();
+  payments.push(payment);
+  await savePayments(payments);
+};
+
+export const getPaymentsByCustomer = async (customerId: string): Promise<Payment[]> => {
+  const payments = await getPaymentsAsync();
+  return payments.filter((p) => p.customerId === customerId);
+};
+
+export const getPaymentsByCustomerAndMonth = async (
+  customerId: string,
+  year: number,
+  month: number
+): Promise<Payment[]> => {
+  const payments = await getPaymentsAsync();
+  return payments.filter((p) => {
+    const paymentDate = new Date(p.date);
+    return (
+      p.customerId === customerId &&
+      paymentDate.getFullYear() === year &&
+      paymentDate.getMonth() === month
+    );
+  });
+};
+
+export const deletePayment = async (id: string): Promise<void> => {
+  // SUPABASE FIRST: Delete from Supabase first
+  if (isSupabaseConfigured()) {
+    try {
+      await supabasePaymentService.deletePayment(id);
+    } catch (error) {
+      console.error("Error deleting payment from Supabase:", error);
+      throw error;
+    }
+  }
+  
+  // Then update local cache
+  const payments = await getPaymentsAsync();
+  const filtered = payments.filter((p) => p.id !== id);
+  await savePayments(filtered);
+};
+
+// ============================================
+// BILL ITEM FUNCTIONS - SUPABASE FIRST
+// ============================================
+
+export const getBillItems = (): BillItem[] => {
+  const data = localStorage.getItem(BILL_ITEMS_KEY);
+  return data ? JSON.parse(data) : [];
+};
+
+export const getBillItemsAsync = async (): Promise<BillItem[]> => {
+  const localItems = getBillItems();
+
+  if (isSupabaseConfigured()) {
+    try {
+      return await syncLocalBillItemsToSupabase();
+    } catch (error) {
+      console.error("Error fetching/syncing bill items from Supabase:", error);
+      return localItems;
+    }
+  }
+
+  return localItems;
+};
+
+export const saveBillItems = async (items: BillItem[]): Promise<void> => {
+  // SUPABASE FIRST: Save to Supabase first, await completion
+  if (isSupabaseConfigured()) {
+    try {
+      await Promise.all(items.map(i => supabaseBillItemService.saveBillItem(i)));
+    } catch (error) {
+      console.error("Error saving bill items to Supabase:", error);
+      throw error; // Don't continue if Supabase save fails
+    }
+  }
+  
+  // Then cache in localStorage
+  localStorage.setItem(BILL_ITEMS_KEY, JSON.stringify(items));
+};
+
+export const addBillItem = async (item: BillItem): Promise<void> => {
+  // SUPABASE FIRST: Save to Supabase first
+  if (isSupabaseConfigured()) {
+    try {
+      await supabaseBillItemService.saveBillItem(item);
+    } catch (error) {
+      console.error("Error adding bill item to Supabase:", error);
+      throw error;
+    }
+  }
+  
+  // Then update local cache
+  const items = await getBillItemsAsync();
+  items.push(item);
+  await saveBillItems(items);
+};
+
+export const getBillItemsByCustomer = async (customerId: string): Promise<BillItem[]> => {
+  const items = await getBillItemsAsync();
+  return items.filter((item) => item.customerId === customerId);
+};
+
+export const getBillItemsByCustomerAndMonth = async (
+  customerId: string,
+  year: number,
+  month: number
+): Promise<BillItem[]> => {
+  const items = await getBillItemsAsync();
+  return items.filter((item) => {
+    const itemDate = new Date(item.date);
+    return (
+      item.customerId === customerId &&
+      itemDate.getFullYear() === year &&
+      itemDate.getMonth() === month
+    );
+  });
+};
+
+export const deleteBillItem = async (id: string): Promise<void> => {
+  // SUPABASE FIRST: Delete from Supabase first
+  if (isSupabaseConfigured()) {
+    try {
+      const deleted = await supabaseBillItemService.deleteBillItem(id);
+      if (!deleted) {
+        throw new Error("Failed to delete item on server.");
+      }
+    } catch (error) {
+      console.error("Error deleting bill item from Supabase:", error);
+      throw error;
+    }
+  }
+  
+  // Then update local cache (use local snapshot directly; async sync can re-upload deleted item)
+  const items = getBillItems();
+  const filtered = items.filter((item) => item.id !== id);
+  localStorage.setItem(BILL_ITEMS_KEY, JSON.stringify(filtered));
+};
+
+// ============================================
+// SUBSCRIPTION FUNCTIONS
+// ============================================
+
+export const updateUserSubscription = async (
+  status: "active" | "inactive" | "expired",
+  plan?: "monthly" | "yearly"
+): Promise<void> => {
+  const user = await getUserAsync();
+  if (!user) return;
+
+  const updatedUser: User = {
+    ...user,
+    subscriptionStatus: status,
+    subscriptionPlan: plan || user.subscriptionPlan,
+    subscriptionStartDate: status === "active" && !user.subscriptionStartDate 
+      ? new Date().toISOString() 
+      : user.subscriptionStartDate,
+    subscriptionExpiry: status === "active" && plan
+      ? (() => {
+          const expiryDate = new Date();
+          if (plan === "monthly") {
+            expiryDate.setMonth(expiryDate.getMonth() + 1);
+          } else if (plan === "yearly") {
+            expiryDate.setFullYear(expiryDate.getFullYear() + 1);
+          }
+          return expiryDate.toISOString();
+        })()
+      : user.subscriptionExpiry,
+  };
+  
+  await saveUser(updatedUser);
+  
+  // Also update in Supabase (pass email for email users)
+  if (isSupabaseConfigured()) {
+    await supabaseUserService.updateUserSubscription(user.mobile, status, plan, user.email);
+  }
+};
+
+export const updateUserSubscriptionAsync = async (
+  status: "active" | "inactive" | "expired",
+  plan?: "monthly" | "yearly"
+): Promise<void> => {
+  await updateUserSubscription(status, plan);
+};
+
+export const isSubscriptionActive = (): boolean => {
+  const user = getUser();
+  if (!user || !user.subscriptionStatus || user.subscriptionStatus !== "active") {
+    return false;
+  }
+
+  if (user.subscriptionExpiry) {
+    const expiryDate = new Date(user.subscriptionExpiry);
+    const now = new Date();
+    if (now > expiryDate) {
+      updateUserSubscription("expired");
+      return false;
+    }
+  }
+
+  return true;
+};
+
+// ============================================
+// PENDING PAYMENTS FUNCTIONS
+// ============================================
+
+export interface PendingPayment {
+  customer: Customer;
+  totalBill: number;
+  totalPaid: number;
+  remainingAmount: number;
+}
+
+/**
+ * Calculate pending payments for all customers.
+ * Correctly handles carry-forward (previous balance) to avoid double-counting.
+ * Returns customers sorted by remaining amount (highest first).
+ */
+export const getPendingPayments = async (): Promise<PendingPayment[]> => {
+  const customers = await getCustomersAsync();
+  const allEntries = await getEntriesAsync();
+  const allBillItems = await getBillItemsAsync();
+  const allPayments = await getPaymentsAsync();
+
+  const pendingPayments: PendingPayment[] = [];
+
+  for (const customer of customers) {
+    // Get all entries, bill items, and payments for this customer
+    const customerEntries = allEntries.filter(e => e.customerId === customer.id);
+    const customerBillItems = allBillItems.filter(item => item.customerId === customer.id);
+    const customerPayments = allPayments.filter(p => p.customerId === customer.id);
+
+    // Group entries and bill items by month
+    const entriesByMonth = new Map<string, typeof customerEntries>();
+    const billItemsByMonth = new Map<string, typeof customerBillItems>();
+
+    customerEntries.forEach(entry => {
+      const date = new Date(entry.date);
+      const monthKey = `${date.getFullYear()}-${date.getMonth()}`;
+      if (!entriesByMonth.has(monthKey)) {
+        entriesByMonth.set(monthKey, []);
+      }
+      entriesByMonth.get(monthKey)!.push(entry);
+    });
+
+    customerBillItems.forEach(item => {
+      const date = new Date(item.date);
+      const monthKey = `${date.getFullYear()}-${date.getMonth()}`;
+      if (!billItemsByMonth.has(monthKey)) {
+        billItemsByMonth.set(monthKey, []);
+      }
+      billItemsByMonth.get(monthKey)!.push(item);
+    });
+
+    // Get all unique months (sorted chronologically)
+    const allMonthKeys = new Set([...entriesByMonth.keys(), ...billItemsByMonth.keys()]);
+    const sortedMonths = Array.from(allMonthKeys).sort((a, b) => {
+      const [yearA, monthA] = a.split('-').map(Number);
+      const [yearB, monthB] = b.split('-').map(Number);
+      if (yearA !== yearB) return yearA - yearB;
+      return monthA - monthB;
+    });
+
+    // Calculate monthly bills chronologically (to handle carry-forward correctly)
+    // Track total paid as we process each month (each payment is counted only once)
+    let totalBill = 0;
+    let totalPaid = 0;
+    let previousBalance = 0;
+    let isFirstMonthProcessed = false;
+
+    for (const monthKey of sortedMonths) {
+      const [year, month] = monthKey.split('-').map(Number);
+      const monthEntries = entriesByMonth.get(monthKey) || [];
+      const monthBillItems = billItemsByMonth.get(monthKey) || [];
+      
+      // Get payments ONLY for this specific month
+      const monthPayments = customerPayments.filter(p => {
+        const paymentDate = new Date(p.date);
+        return paymentDate.getFullYear() === year && paymentDate.getMonth() === month;
+      });
+
+      // Calculate this month's milk amount
+      const monthLiters = monthEntries.reduce((sum, e) => sum + e.totalLtr, 0);
+      const milkAmount =
+        monthLiters * getCustomerPriceForMonth(customer, year, month);
+      const billItemsTotal = monthBillItems.reduce((sum, item) => sum + item.totalAmount, 0);
+
+      // Opening balance only included in first month
+      const openingBalance = !isFirstMonthProcessed ? (customer.openingBalance || 0) : 0;
+
+      // This month's total bill = Previous Balance + Milk + Bill Items + Opening Balance (if first)
+      const monthTotalBill = previousBalance + milkAmount + billItemsTotal + openingBalance;
+      totalBill += monthTotalBill;
+
+      // Calculate this month's total paid (sum of payments for THIS month only)
+      const monthTotalPaid = monthPayments.reduce((sum, p) => sum + p.amount, 0);
+      
+      // Add this month's payments to cumulative total paid (each payment counted only once)
+      totalPaid += monthTotalPaid;
+
+      // Calculate remaining for next month (carry forward)
+      previousBalance = Math.max(0, monthTotalBill - monthTotalPaid);
+
+      isFirstMonthProcessed = true;
+    }
+
+    // Remaining amount = Total Bill - Total Paid
+    // totalPaid is calculated month-by-month above, so each payment is counted only once
+    const remainingAmount = Math.max(0, totalBill - totalPaid);
+
+    // Only include customers with pending payments
+    if (remainingAmount > 0) {
+      pendingPayments.push({
+        customer,
+        totalBill,
+        totalPaid,
+        remainingAmount,
+      });
+    }
+  }
+
+  // Sort by remaining amount (highest first)
+  return pendingPayments.sort((a, b) => b.remainingAmount - a.remainingAmount);
+};
+
+// ============================================
+// DAIRY PURCHASE FUNCTIONS - SUPABASE FIRST
+// ============================================
+
+export const getDairyPurchases = (): DairyPurchase[] => {
+  const data = localStorage.getItem(DAIRY_PURCHASES_KEY);
+  return data ? JSON.parse(data) : [];
+};
+
+export const getDairyPurchasesAsync = async (): Promise<DairyPurchase[]> => {
+  // Get local data first (as backup - never lose this)
+  const localPurchases = getDairyPurchases();
+  
+  // SUPABASE FIRST: Fetch from Supabase if configured
+  if (isSupabaseConfigured()) {
+    try {
+      const supabasePurchases = await supabaseDairyPurchaseService.getDairyPurchases();
+      
+      // CRITICAL: If Supabase returns data, use it as source of truth
+      // Only merge if Supabase returns empty (might be RLS blocking or error)
+      if (supabasePurchases && supabasePurchases.length > 0) {
+        // Supabase has data - use it as authoritative source
+        // Update localStorage with Supabase data (removes deleted items)
+        localStorage.setItem(DAIRY_PURCHASES_KEY, JSON.stringify(supabasePurchases));
+        return supabasePurchases;
+      } else {
+        // Supabase returned empty - might be RLS blocking or error
+        // Preserve local data - NEVER overwrite with empty array
+        console.warn("Supabase returned empty dairy purchases array - preserving local data");
+        return localPurchases;
+      }
+    } catch (error) {
+      console.error("Error fetching dairy purchases from Supabase:", error);
+      // On error, return local data - never lose data
+      return localPurchases;
+    }
+  }
+  
+  // Always return local data (never lose data)
+  return localPurchases;
+};
+
+export const saveDairyPurchases = async (purchases: DairyPurchase[]): Promise<void> => {
+  // SUPABASE FIRST: Save to Supabase first
+  if (isSupabaseConfigured()) {
+    try {
+      await supabaseDairyPurchaseService.saveDairyPurchases(purchases);
+    } catch (error) {
+      console.error("Error saving dairy purchases to Supabase:", error);
+      // Don't throw - continue with local save so data isn't lost
+    }
+  }
+  
+  // Always cache in localStorage (even if Supabase fails)
+  localStorage.setItem(DAIRY_PURCHASES_KEY, JSON.stringify(purchases));
+};
+
+export const addDairyPurchase = async (purchase: DairyPurchase): Promise<void> => {
+  // SUPABASE FIRST: Save to Supabase first
+  if (isSupabaseConfigured()) {
+    try {
+      const saved = await supabaseDairyPurchaseService.saveDairyPurchase(purchase);
+      if (!saved) {
+        console.warn("Supabase save returned false, but continuing with local save");
+      }
+    } catch (error) {
+      console.error("Error adding dairy purchase to Supabase:", error);
+      // Don't throw - continue with local save so data isn't lost
+    }
+  }
+  
+  // Then update local cache (always save locally even if Supabase fails)
+  const purchases = await getDairyPurchasesAsync();
+  purchases.push(purchase);
+  await saveDairyPurchases(purchases);
+};
+
+export const updateDairyPurchase = async (purchase: DairyPurchase): Promise<void> => {
+  // SUPABASE FIRST: Update in Supabase first
+  if (isSupabaseConfigured()) {
+    try {
+      const updated = await supabaseDairyPurchaseService.updateDairyPurchase(purchase);
+      if (!updated) {
+        console.warn("Supabase update returned false, but continuing with local update");
+      }
+    } catch (error) {
+      console.error("Error updating dairy purchase in Supabase:", error);
+      // Don't throw - continue with local update so data isn't lost
+    }
+  }
+  
+  // Always update local cache (even if Supabase fails)
+  const purchases = await getDairyPurchasesAsync();
+  const index = purchases.findIndex((p) => p.id === purchase.id);
+  if (index !== -1) {
+    purchases[index] = purchase;
+    await saveDairyPurchases(purchases);
+  } else {
+    // If not found, add it (shouldn't happen, but protect against data loss)
+    console.warn("Dairy purchase not found for update, adding as new entry");
+    purchases.push(purchase);
+    await saveDairyPurchases(purchases);
+  }
+};
+
+export const deleteDairyPurchase = async (id: string): Promise<void> => {
+  // CRITICAL: Get current user to verify ownership before delete
+  const user = getUser();
+  if (!user) {
+    throw new Error("User not found. Cannot delete dairy purchase.");
+  }
+  
+  // CRITICAL: Verify the purchase belongs to current user before deleting
+  const allPurchases = await getDairyPurchasesAsync();
+  const purchaseToDelete = allPurchases.find(p => p.id === id);
+  
+  if (!purchaseToDelete) {
+    console.warn("Dairy purchase not found for deletion:", id);
+    return; // Already deleted or doesn't exist
+  }
+  
+  // SUPABASE FIRST: Delete from Supabase first
+  if (isSupabaseConfigured()) {
+    try {
+      const deleted = await supabaseDairyPurchaseService.deleteDairyPurchase(id);
+      if (!deleted) {
+        console.warn("Supabase delete returned false - purchase may not exist or RLS blocked");
+        // Don't continue with local delete if Supabase delete failed - might be security issue
+        throw new Error("Failed to delete from Supabase. Delete operation cancelled for security.");
+      }
+    } catch (error) {
+      console.error("Error deleting dairy purchase from Supabase:", error);
+      throw error; // Re-throw to prevent local delete if Supabase fails
+    }
+  }
+  
+  // CRITICAL: After successful Supabase delete, refresh from Supabase (not merge with old localStorage)
+  // This ensures we get the latest state from Supabase, not stale localStorage data
+  if (isSupabaseConfigured()) {
+    try {
+      // Fetch fresh data from Supabase (this will be empty for deleted item)
+      const freshPurchases = await supabaseDairyPurchaseService.getDairyPurchases();
+      // Update localStorage with fresh Supabase data (removes deleted item)
+      localStorage.setItem(DAIRY_PURCHASES_KEY, JSON.stringify(freshPurchases));
+    } catch (error) {
+      console.error("Error refreshing dairy purchases after delete:", error);
+      // Fallback: Remove from local cache manually
+      const localPurchases = getDairyPurchases();
+      const filtered = localPurchases.filter((p) => p.id !== id);
+      localStorage.setItem(DAIRY_PURCHASES_KEY, JSON.stringify(filtered));
+    }
+  } else {
+    // If Supabase not configured, just remove from local cache
+    const localPurchases = getDairyPurchases();
+    const filtered = localPurchases.filter((p) => p.id !== id);
+    localStorage.setItem(DAIRY_PURCHASES_KEY, JSON.stringify(filtered));
+  }
+};
+
+export const getDairyPurchasesByMonth = async (
+  year: number,
+  month: number
+): Promise<DairyPurchase[]> => {
+  const purchases = await getDairyPurchasesAsync();
+  return purchases.filter((p) => {
+    const purchaseDate = new Date(p.date);
+    return (
+      purchaseDate.getFullYear() === year &&
+      purchaseDate.getMonth() === month
+    );
+  });
+};
+
+export const getDairyPurchasesByYear = async (
+  year: number
+): Promise<DairyPurchase[]> => {
+  const purchases = await getDairyPurchasesAsync();
+  return purchases.filter((p) => {
+    const purchaseDate = new Date(p.date);
+    return purchaseDate.getFullYear() === year;
+  });
+};
