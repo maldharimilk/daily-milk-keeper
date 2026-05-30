@@ -72,7 +72,9 @@ interface BillData {
   t: (key: string) => string;
 }
 
-export const generateCustomerBillPDF = async (billData: BillData) => {
+export const generateCustomerBillPDF = async (
+  billData: BillData
+): Promise<{ blob: Blob; fileName: string }> => {
   const PDF = await loadJsPDF();
   const { customer, entries, payments, billItems = [], year, month, totalLiters, totalAmount, totalPaid, remainingAmount, previousBalance = 0, language, t } = billData;
   
@@ -707,6 +709,23 @@ export const generateCustomerBillPDF = async (billData: BillData) => {
   const cleanCustomerName = customer.name.replace(/[^\w\s-]/g, "").replace(/\s+/g, "_");
   const fileName = `${cleanCustomerName}_${monthName}_${year}.pdf`.replace(/\s+/g, "_");
 
-  // Save PDF
-  doc.save(fileName);
+  const blob = doc.output("blob") as Blob;
+  return { blob, fileName };
+};
+
+export const downloadBlobAsFile = (blob: Blob, fileName: string) => {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = fileName;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  URL.revokeObjectURL(url);
+};
+
+/** Generate bill PDF and trigger browser download */
+export const downloadCustomerBillPDF = async (billData: BillData) => {
+  const { blob, fileName } = await generateCustomerBillPDF(billData);
+  downloadBlobAsFile(blob, fileName);
 };

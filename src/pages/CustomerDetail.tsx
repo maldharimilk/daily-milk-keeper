@@ -15,8 +15,8 @@ import {
   Download,
   Trash2,
   Package,
-  Share2,
   Copy,
+  MessageCircle,
   Check,
   Plane,
 } from "lucide-react";
@@ -32,7 +32,8 @@ import { getCustomersAsync, getEntriesByCustomerAndMonth, getPaymentsByCustomer,
 import { useLanguage } from "@/contexts/LanguageContext";
 import { formatNumber, formatDecimal } from "@/lib/numberUtils";
 import { translateMonthName } from "@/lib/dayUtils";
-import { generateCustomerBillPDF } from "@/lib/pdfGenerator";
+import { downloadCustomerBillPDF, generateCustomerBillPDF } from "@/lib/pdfGenerator";
+import { shareBillPdfOnWhatsApp } from "@/lib/shareBillPdf";
 import EditCustomerDialog from "@/components/EditCustomerDialog";
 import FillMonthEntriesDialog from "@/components/FillMonthEntriesDialog";
 import EditMonthEntriesDialog from "@/components/EditMonthEntriesDialog";
@@ -58,6 +59,7 @@ const CustomerDetail = () => {
   const [previousBalance, setPreviousBalance] = useState<number>(0);
   const [currentDate, setCurrentDate] = useState(new Date());
   const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
+  const [isSharingWhatsApp, setIsSharingWhatsApp] = useState(false);
   const [copied, setCopied] = useState(false);
   const [editDay, setEditDay] = useState<MonthlyDayClick | null>(null);
   const { toast } = useToast();
@@ -151,7 +153,7 @@ const CustomerDetail = () => {
 
     setIsGeneratingPDF(true);
     try {
-      await generateCustomerBillPDF({
+      await downloadCustomerBillPDF({
         customer,
         entries,
         payments,
@@ -267,6 +269,62 @@ const CustomerDetail = () => {
     return `${baseUrl}/view/bill/${customer.viewToken}`;
   };
 
+  const handleShareWhatsApp = async () => {
+    if (!customer || entries.length === 0) return;
+
+    setIsSharingWhatsApp(true);
+    try {
+      const { blob, fileName } = await generateCustomerBillPDF({
+        customer,
+        entries,
+        payments,
+        billItems,
+        year: currentDate.getFullYear(),
+        month: currentDate.getMonth(),
+        totalLiters,
+        totalAmount,
+        totalPaid,
+        remainingAmount,
+        previousBalance,
+        language,
+        t,
+      });
+
+      const monthLabel = `${translateMonthName(format(currentDate, "MMMM"), language, true)} ${formatNumber(currentDate.getFullYear(), language)}`;
+      const result = await shareBillPdfOnWhatsApp({
+        blob,
+        fileName,
+        customerName: customer.name,
+        customerPhone: customer.phone,
+        monthLabel,
+        viewLink: getViewLink(),
+        messageText: t("billing.whatsappShareText"),
+      });
+
+      if (result === "cancelled") return;
+
+      toast({
+        title:
+          result === "shared_file"
+            ? t("billing.whatsappShared")
+            : t("billing.whatsappOpened"),
+        description:
+          result === "shared_file"
+            ? t("billing.whatsappSharedDesc")
+            : t("billing.whatsappOpenedDesc"),
+      });
+    } catch (error: unknown) {
+      console.error("WhatsApp share error:", error);
+      toast({
+        title: t("billing.pdfError"),
+        description: (error as Error)?.message || t("billing.pdfErrorDesc"),
+        variant: "destructive",
+      });
+    } finally {
+      setIsSharingWhatsApp(false);
+    }
+  };
+
   const handleCopyLink = async () => {
     const link = getViewLink();
     if (!link) {
@@ -345,6 +403,18 @@ const CustomerDetail = () => {
               <span className="truncate hidden sm:inline">{isGeneratingPDF ? t("billing.generating") : t("billing.downloadBill")}</span>
               <span className="truncate sm:hidden">{isGeneratingPDF ? t("billing.generating") : t("billing.downloadBill").split(" ")[0]}</span>
             </Button>
+            <Button
+              variant="outline"
+              onClick={handleShareWhatsApp}
+              disabled={isSharingWhatsApp || entries.length === 0}
+              className="gap-2 h-9 sm:h-10 text-sm sm:text-base border-green-600/40 text-green-700 hover:bg-green-50 dark:text-green-400 dark:hover:bg-green-950/40"
+            >
+              <MessageCircle className="h-4 w-4 flex-shrink-0" />
+              <span className="truncate hidden sm:inline">
+                {isSharingWhatsApp ? t("billing.generating") : t("billing.shareWhatsApp")}
+              </span>
+              <span className="truncate sm:hidden">WhatsApp</span>
+            </Button>
             {getViewLink() && (
               <Button
                 variant="outline"
@@ -359,7 +429,7 @@ const CustomerDetail = () => {
                   </>
                 ) : (
                   <>
-                    <Share2 className="h-4 w-4 flex-shrink-0" />
+                    <Copy className="h-4 w-4 flex-shrink-0" />
                     <span className="truncate hidden sm:inline">{t("publicBill.copyLink")}</span>
                     <span className="truncate sm:hidden">{t("publicBill.copyLink").split(" ")[0]}</span>
                   </>
