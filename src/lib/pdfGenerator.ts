@@ -24,6 +24,12 @@ import {
 } from "./renderGujaratiForPdf";
 import { translateMonthName } from "./dayUtils";
 import { normalizeEntryDateStr } from "./storage";
+import {
+  drawBillHeaderBoxes,
+  drawBillSummaryTable,
+  drawSplitMonthTable,
+  type BillPdfLabels,
+} from "./billPdfTableLayout";
 
 // Dynamic import for QR code generation
 const generateQRCode = async (text: string): Promise<string> => {
@@ -288,173 +294,179 @@ export const generateCustomerBillPDF = async (
     ? `${translateMonthName(monthNameEn, "gu")} ${year}`
     : `${monthNameEn} ${year}`;
 
-  addText(businessName, pageWidth / 2, yPos, 20, "bold", "center");
-  yPos += 10;
-  if (!useGu) {
-    addText(tHelv("billing.dailyBilling"), pageWidth / 2, yPos, 16, "normal", "center");
-    yPos += 15;
-  }
-
-  // Calculate milk amount and bill items amount separately
   const milkAmount = computeMonthMilkAmount(entries, customer, year, month);
   const billItemsTotal = billItems.reduce((sum, item) => sum + item.totalAmount, 0);
   const openingBalance = customer.openingBalance || 0;
   const isFirstMonth = previousBalance === 0 && entries.length > 0;
   const currentMonthOpeningBalance = isFirstMonth ? openingBalance : 0;
-
-  const lbl = (key: string) => (useGu ? tPdf(key) : tHelv(key));
-
-  if (useGu) {
-    const customerLines: GujaratiTextLine[] = [
-      { text: `${tPdf("customer.name")}: ${customer.name}`, bold: true, fontSizePt: 14 },
-    ];
-    if (customer.phone) {
-      customerLines.push({ text: `${tPdf("customer.phone")}: ${customer.phone}`, fontSizePt: 12 });
-    }
-    if (customer.address) {
-      customerLines.push({ text: `${tPdf("customer.address")}: ${customer.address}`, fontSizePt: 12 });
-    }
-    customerLines.push({ text: monthLabel, bold: true, fontSizePt: 12 });
-    await addGuImageBlock(customerLines, true);
-
-    addLine(margin, yPos, pageWidth - margin, yPos);
-    yPos += 8;
-
-    const summaryLines: GujaratiTextLine[] = [
-      { text: tPdf("billing.monthlySummary"), bold: true, fontSizePt: 14 },
-      {
-        text: `${tPdf("billing.totalLiters")}: ${totalLiters.toFixed(1)} ${tPdf("entry.liters")}`,
-        fontSizePt: 11,
-      },
-    ];
-    if (isDualMilkCustomer(customer)) {
-      summaryLines.push({
-        text: `${tPdf("customer.cowMilk")}: Rs. ${getCowPrice(customer).toFixed(0)}/L | ${tPdf("customer.buffaloMilk")}: Rs. ${getBuffaloPrice(customer).toFixed(0)}/L`,
-        fontSizePt: 10,
-      });
-    }
-    summaryLines.push({
-      text: `${tPdf("detail.totalBill")}: ${formatAmount(totalAmount)}`,
-      fontSizePt: 11,
-    });
-    if (
-      previousBalance > 0 ||
-      previousJama > 0 ||
-      billItems.length > 0 ||
-      currentMonthOpeningBalance > 0
-    ) {
-      if (previousBalance > 0) {
-        summaryLines.push({
-          text: `  - ${tPdf("billing.previousBalance")}: ${formatAmount(previousBalance)}`,
-          fontSizePt: 10,
-        });
-      }
-      if (previousJama > 0) {
-        summaryLines.push({
-          text: `  - ${tPdf("detail.jamaCarried")}: -${formatAmount(previousJama)}`,
-          fontSizePt: 10,
-        });
-      }
-      summaryLines.push({ text: `  - Milk: ${formatAmount(milkAmount)}`, fontSizePt: 10 });
-      if (billItems.length > 0) {
-        summaryLines.push({
-          text: `  - Additional Items: ${formatAmount(billItemsTotal)}`,
-          fontSizePt: 10,
-        });
-      }
-      if (currentMonthOpeningBalance > 0) {
-        summaryLines.push({
-          text: `  - ${tPdf("customer.openingBalanceLabel")}: ${formatAmount(currentMonthOpeningBalance)}`,
-          fontSizePt: 10,
-        });
-      }
-    }
-    summaryLines.push({
-      text: `${tPdf("detail.totalPaid")}: ${formatAmount(totalPaid)}`,
-      fontSizePt: 11,
-    });
-    if (jamaAmount > 0) {
-      summaryLines.push({
-        text: `${tPdf("detail.jama")}: ${formatAmount(jamaAmount)}`,
-        bold: true,
-        fontSizePt: 11,
-      });
-    } else {
-      summaryLines.push({
-        text: `${tPdf("detail.remaining")}: ${formatAmount(remainingAmount)}`,
-        bold: true,
-        fontSizePt: 11,
-      });
-    }
-    await addGuImageBlock(summaryLines, true);
-    yPos += 4;
-  } else {
-    await addLabelLine(`${lbl("customer.name")}: ${customer.name}`, 14, true);
-    if (customer.phone) {
-      await addLabelLine(`${lbl("customer.phone")}: ${customer.phone}`, 12);
-    }
-    if (customer.address) {
-      await addLabelLine(`${lbl("customer.address")}: ${customer.address}`, 12);
-    }
-    await addLabelLine(monthLabel, 12, true);
-
-    addLine(margin, yPos, pageWidth - margin, yPos);
-    yPos += 8;
-
-    await addLabelLine(lbl("billing.monthlySummary"), 14, true);
-    await addLabelLine(
-      `${lbl("billing.totalLiters")}: ${totalLiters.toFixed(1)} ${lbl("entry.liters")}`,
-      11
-    );
-    if (isDualMilkCustomer(customer)) {
-      await addLabelLine(
-        `${lbl("customer.cowMilk")}: Rs. ${getCowPrice(customer).toFixed(0)}/L | ${lbl("customer.buffaloMilk")}: Rs. ${getBuffaloPrice(customer).toFixed(0)}/L`,
-        10
-      );
-    }
-    await addLabelLine(`${lbl("detail.totalBill")}: ${formatAmount(totalAmount)}`, 11);
-    if (
-      previousBalance > 0 ||
-      previousJama > 0 ||
-      billItems.length > 0 ||
-      currentMonthOpeningBalance > 0
-    ) {
-      if (previousBalance > 0) {
-        await addLabelLine(`  - ${lbl("billing.previousBalance")}: ${formatAmount(previousBalance)}`, 10);
-      }
-      if (previousJama > 0) {
-        await addLabelLine(`  - ${lbl("detail.jamaCarried")}: -${formatAmount(previousJama)}`, 10);
-      }
-      await addLabelLine(`  - Milk: ${formatAmount(milkAmount)}`, 10);
-      if (billItems.length > 0) {
-        await addLabelLine(`  - Additional Items: ${formatAmount(billItemsTotal)}`, 10);
-      }
-      if (currentMonthOpeningBalance > 0) {
-        await addLabelLine(
-          `  - ${lbl("customer.openingBalanceLabel")}: ${formatAmount(currentMonthOpeningBalance)}`,
-          10
-        );
-      }
-    }
-    await addLabelLine(`${lbl("detail.totalPaid")}: ${formatAmount(totalPaid)}`, 11);
-    if (jamaAmount > 0) {
-      await addLabelLine(`${lbl("detail.jama")}: ${formatAmount(jamaAmount)}`, 11, true);
-    } else {
-      await addLabelLine(`${lbl("detail.remaining")}: ${formatAmount(remainingAmount)}`, 11, true);
-    }
-    yPos += 4;
-  }
-
-  addLine(margin, yPos, pageWidth - margin, yPos);
-  yPos += 8;
-
   const dualMilk = isDualMilkCustomer(customer);
   const daysInMonth = getDaysInMonth(new Date(year, month));
   const entryByDate = new Map(
     entries.map((e) => [normalizeEntryDateStr(e.date), e])
   );
+  const monthPayments = payments
+    .filter((p) => {
+      const d = new Date(normalizeEntryDateStr(p.date) + "T12:00:00");
+      return d.getFullYear() === year && d.getMonth() === month;
+    })
+    .map((p) => ({
+      date: new Date(normalizeEntryDateStr(p.date) + "T12:00:00"),
+      amount: p.amount,
+      note: p.note,
+    }));
 
-  if (entries.length > 0 || dualMilk) {
+  const lbl = (key: string) => (useGu ? tPdf(key) : tHelv(key));
+  const useSplitTableLayout = !dualMilk;
+
+  const billTableLabels: BillPdfLabels = {
+    date: tHelv("detail.day"),
+    morning: tHelv("entry.morning"),
+    evening: tHelv("entry.evening"),
+    totalLiterAndAmount: tHelv("billing.totalLiterAndAmount"),
+    paymentHistory: tHelv("billing.paymentHistory"),
+    prevMonth: tHelv("billing.prevMonth"),
+    currMonth: tHelv("billing.currMonth"),
+    paidAmount: tHelv("billing.paidAmount"),
+    total: tHelv("billing.grandTotal"),
+    baki: tHelv("detail.remaining"),
+    jama: tHelv("detail.jama"),
+    monthYear: "",
+  };
+
+  if (useSplitTableLayout) {
+    const monthYearLine = tHelv("billing.monthYearLine")
+      .replace("{month}", monthNameEn)
+      .replace("{monthNum}", String(month + 1))
+      .replace("{year}", String(year));
+
+    let customerBar = `${customer.name}`;
+    if (jamaAmount > 0) {
+      customerBar += ` - ${tHelv("detail.jama")} ${formatAmount(jamaAmount)}`;
+    } else if (remainingAmount > 0) {
+      customerBar += ` - ${tHelv("detail.remaining")} ${formatAmount(remainingAmount)}`;
+    } else {
+      customerBar += " - Paid";
+    }
+
+    yPos = drawBillHeaderBoxes(doc, margin, pageWidth, yPos, businessName, monthYearLine, customerBar);
+
+    if (useGu) {
+      await addGuImageBlock(
+        [
+          { text: `${tPdf("customer.name")}: ${customer.name}`, bold: true, fontSizePt: 12 },
+          { text: monthLabel, fontSizePt: 11 },
+        ],
+        true
+      );
+    }
+
+    yPos = drawSplitMonthTable({
+      doc,
+      margin,
+      pageWidth,
+      yPos,
+      daysInMonth,
+      monthStart,
+      entryByDate,
+      labels: billTableLabels,
+      fontSize: 8,
+    });
+
+    const price = getCustomerPriceForMonth(customer, year, month);
+    const rateLine = `${totalLiters.toFixed(1)}L * Rs.${price.toFixed(0)}/L = ${formatAmount(milkAmount)}`;
+
+    yPos = drawBillSummaryTable({
+      doc,
+      margin,
+      pageWidth,
+      yPos,
+      labels: billTableLabels,
+      customerName: customer.name,
+      totalLiters,
+      totalAmount,
+      milkAmount,
+      rateLine,
+      previousBalance,
+      previousJama,
+      totalPaid,
+      remainingAmount,
+      jamaAmount,
+      monthPayments,
+      fontSize: 9,
+    });
+  } else {
+    addText(businessName, pageWidth / 2, yPos, 20, "bold", "center");
+    yPos += 10;
+    if (!useGu) {
+      addText(tHelv("billing.dailyBilling"), pageWidth / 2, yPos, 16, "normal", "center");
+      yPos += 15;
+    }
+
+    if (useGu) {
+      const customerLines: GujaratiTextLine[] = [
+        { text: `${tPdf("customer.name")}: ${customer.name}`, bold: true, fontSizePt: 14 },
+      ];
+      if (customer.phone) {
+        customerLines.push({ text: `${tPdf("customer.phone")}: ${customer.phone}`, fontSizePt: 12 });
+      }
+      if (customer.address) {
+        customerLines.push({ text: `${tPdf("customer.address")}: ${customer.address}`, fontSizePt: 12 });
+      }
+      customerLines.push({ text: monthLabel, bold: true, fontSizePt: 12 });
+      await addGuImageBlock(customerLines, true);
+      addLine(margin, yPos, pageWidth - margin, yPos);
+      yPos += 8;
+      const summaryLines: GujaratiTextLine[] = [
+        { text: tPdf("billing.monthlySummary"), bold: true, fontSizePt: 14 },
+        {
+          text: `${tPdf("billing.totalLiters")}: ${totalLiters.toFixed(1)} ${tPdf("entry.liters")}`,
+          fontSizePt: 11,
+        },
+        { text: `${tPdf("detail.totalBill")}: ${formatAmount(totalAmount)}`, fontSizePt: 11 },
+        { text: `${tPdf("detail.totalPaid")}: ${formatAmount(totalPaid)}`, fontSizePt: 11 },
+      ];
+      if (jamaAmount > 0) {
+        summaryLines.push({
+          text: `${tPdf("detail.jama")}: ${formatAmount(jamaAmount)}`,
+          bold: true,
+          fontSizePt: 11,
+        });
+      } else {
+        summaryLines.push({
+          text: `${tPdf("detail.remaining")}: ${formatAmount(remainingAmount)}`,
+          bold: true,
+          fontSizePt: 11,
+        });
+      }
+      await addGuImageBlock(summaryLines, true);
+      yPos += 4;
+    } else {
+      await addLabelLine(`${lbl("customer.name")}: ${customer.name}`, 14, true);
+      if (customer.phone) await addLabelLine(`${lbl("customer.phone")}: ${customer.phone}`, 12);
+      if (customer.address) await addLabelLine(`${lbl("customer.address")}: ${customer.address}`, 12);
+      await addLabelLine(monthLabel, 12, true);
+      addLine(margin, yPos, pageWidth - margin, yPos);
+      yPos += 8;
+      await addLabelLine(lbl("billing.monthlySummary"), 14, true);
+      await addLabelLine(
+        `${lbl("billing.totalLiters")}: ${totalLiters.toFixed(1)} ${lbl("entry.liters")}`,
+        11
+      );
+      await addLabelLine(`${lbl("detail.totalBill")}: ${formatAmount(totalAmount)}`, 11);
+      await addLabelLine(`${lbl("detail.totalPaid")}: ${formatAmount(totalPaid)}`, 11);
+      if (jamaAmount > 0) {
+        await addLabelLine(`${lbl("detail.jama")}: ${formatAmount(jamaAmount)}`, 11, true);
+      } else {
+        await addLabelLine(`${lbl("detail.remaining")}: ${formatAmount(remainingAmount)}`, 11, true);
+      }
+      yPos += 4;
+    }
+
+    addLine(margin, yPos, pageWidth - margin, yPos);
+    yPos += 8;
+  }
+
+  if (!useSplitTableLayout && (entries.length > 0 || dualMilk)) {
     if (useGu) {
       await addGuImageBlock([{ text: tPdf("detail.monthlyRecord"), bold: true, fontSizePt: 14 }], true);
     } else {
@@ -564,80 +576,6 @@ export const generateCustomerBillPDF = async (
       xPos += colWidths[5];
       addText(formatAmount(milkAmount), xPos, yPos, 8, "bold");
       yPos += 10;
-    } else {
-      const colWidths = [15, 30, 25, 25, 25, 35];
-      const headers = [
-        tPdf("billing.srNo"),
-        tPdf("detail.day"),
-        tPdf("entry.morning"),
-        tPdf("entry.evening"),
-        tPdf("entry.total"),
-        tPdf("billing.amount"),
-      ];
-      if (useGu) {
-        const drew = await addGuTableHeaderRow(headers, colWidths);
-        if (!drew) {
-          const helvHeaders = [
-            tHelv("billing.srNo"),
-            tHelv("detail.day"),
-            tHelv("entry.morning"),
-            tHelv("entry.evening"),
-            tHelv("entry.total"),
-            tHelv("billing.amount"),
-          ];
-          drawTableHeadersHelv(helvHeaders, colWidths);
-        } else {
-          addLine(margin, yPos, pageWidth - margin, yPos);
-          yPos += 5;
-        }
-      } else {
-        drawTableHeadersHelv(headers, colWidths);
-      }
-
-      for (let i = 0; i < daysInMonth; i++) {
-        ensurePageSpace(250);
-        const date = addDays(monthStart, i);
-        const dateStr = format(date, "yyyy-MM-dd");
-        const raw = entryByDate.get(dateStr);
-        const dayNum = i + 1;
-        const dayName = pdfDayName(date);
-
-        let xPos = margin;
-        const normalized = raw ? normalizeEntry(raw, customer) : null;
-        const amount = normalized ? computeEntryDayAmount(normalized, customer) : 0;
-        const morning = normalized?.morningLtr ?? 0;
-        const evening = normalized?.eveningLtr ?? 0;
-        const totalLtr = normalized?.totalLtr ?? 0;
-
-        addText(String(dayNum), xPos, yPos, TABLE_FONT);
-        xPos += colWidths[0];
-        addText(`${dayNum} (${dayName})`, xPos, yPos, TABLE_FONT);
-        xPos += colWidths[1];
-        addText(morning.toFixed(1) + "L", xPos, yPos, TABLE_FONT);
-        xPos += colWidths[2];
-        addText(evening.toFixed(1) + "L", xPos, yPos, TABLE_FONT);
-        xPos += colWidths[3];
-        addText(totalLtr.toFixed(1) + "L", xPos, yPos, TABLE_FONT);
-        xPos += colWidths[4];
-        addText(formatAmount(amount), xPos, yPos, TABLE_FONT);
-        yPos += TABLE_ROW_H;
-      }
-
-      yPos += 5;
-      addLine(margin, yPos, pageWidth - margin, yPos);
-      yPos += 6;
-      ensurePageSpace();
-
-      addText(tHelv("billing.grandTotal"), margin + colWidths[0] + colWidths[1], yPos, 11, "bold");
-      addText(
-        totalLiters.toFixed(1) + "L",
-        margin + colWidths[0] + colWidths[1] + colWidths[2] + colWidths[3],
-        yPos,
-        11,
-        "bold"
-      );
-      addText(formatAmount(totalAmount), pageWidth - margin - colWidths[5], yPos, 11, "bold", "right");
-      yPos += 10;
     }
   }
 
@@ -727,12 +665,7 @@ export const generateCustomerBillPDF = async (
     yPos += 10;
   }
 
-  const monthPayments = payments.filter((p) => {
-    const d = new Date(normalizeEntryDateStr(p.date) + "T12:00:00");
-    return d.getFullYear() === year && d.getMonth() === month;
-  });
-
-  if (monthPayments.length > 0) {
+  if (!useSplitTableLayout && monthPayments.length > 0) {
     if (yPos > 220) {
       doc.addPage();
       yPos = margin;
