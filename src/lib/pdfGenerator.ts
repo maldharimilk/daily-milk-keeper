@@ -67,7 +67,9 @@ interface BillData {
   totalAmount: number;
   totalPaid: number;
   remainingAmount: number;
-  previousBalance?: number; // Carried forward from previous month
+  jamaAmount?: number; // Advance credit when customer overpaid this month
+  previousBalance?: number; // Baki carried forward from previous month
+  previousJama?: number; // Jama (advance) carried forward from previous month
   language: Language;
   t: (key: string) => string;
 }
@@ -76,7 +78,23 @@ export const generateCustomerBillPDF = async (
   billData: BillData
 ): Promise<{ blob: Blob; fileName: string }> => {
   const PDF = await loadJsPDF();
-  const { customer, entries, payments, billItems = [], year, month, totalLiters, totalAmount, totalPaid, remainingAmount, previousBalance = 0, language, t } = billData;
+  const {
+    customer,
+    entries,
+    payments,
+    billItems = [],
+    year,
+    month,
+    totalLiters,
+    totalAmount,
+    totalPaid,
+    remainingAmount,
+    jamaAmount = 0,
+    previousBalance = 0,
+    previousJama = 0,
+    language,
+    t,
+  } = billData;
   
   // Get user's business name and UPI ID (or use defaults)
   // Fetch DIRECTLY from Supabase for latest data, bypassing cache
@@ -262,9 +280,18 @@ export const generateCustomerBillPDF = async (
   yPos += 6;
   
   // Show breakdown if there are multiple components
-  if (previousBalance > 0 || billItems.length > 0 || currentMonthOpeningBalance > 0) {
+  if (
+    previousBalance > 0 ||
+    previousJama > 0 ||
+    billItems.length > 0 ||
+    currentMonthOpeningBalance > 0
+  ) {
     if (previousBalance > 0) {
       addText("  - " + (tEn("billing.previousBalance") || "Previous Balance") + ": " + formatAmount(previousBalance), margin + 10, yPos, 10);
+      yPos += 5;
+    }
+    if (previousJama > 0) {
+      addText("  - " + (tEn("detail.jamaCarried") || "Jama (advance)") + ": -" + formatAmount(previousJama), margin + 10, yPos, 10);
       yPos += 5;
     }
     addText("  - Milk: " + formatAmount(milkAmount), margin + 10, yPos, 10);
@@ -283,7 +310,11 @@ export const generateCustomerBillPDF = async (
   addText(tEn("detail.totalPaid") + ": " + formatAmount(totalPaid), margin + 5, yPos, 11);
   yPos += 6;
 
-  addText(tEn("detail.remaining") + ": " + formatAmount(remainingAmount), margin + 5, yPos, 11, "bold");
+  if (jamaAmount > 0) {
+    addText((tEn("detail.jama") || "Jama") + ": " + formatAmount(jamaAmount), margin + 5, yPos, 11, "bold");
+  } else {
+    addText(tEn("detail.remaining") + ": " + formatAmount(remainingAmount), margin + 5, yPos, 11, "bold");
+  }
   yPos += 10;
 
   addLine(margin, yPos, pageWidth - margin, yPos);

@@ -1264,6 +1264,7 @@ export const getPendingPayments = async (): Promise<PendingPayment[]> => {
     let totalBill = 0;
     let totalPaid = 0;
     let previousBalance = 0;
+    let previousJama = 0;
     let isFirstMonthProcessed = false;
 
     for (const monthKey of sortedMonths) {
@@ -1286,24 +1287,22 @@ export const getPendingPayments = async (): Promise<PendingPayment[]> => {
       // Opening balance only included in first month
       const openingBalance = !isFirstMonthProcessed ? (customer.openingBalance || 0) : 0;
 
-      // This month's total bill = Previous Balance + Milk + Bill Items + Opening Balance (if first)
-      const monthTotalBill = previousBalance + milkAmount + billItemsTotal + openingBalance;
+      const monthTotalBill = Math.max(
+        0,
+        previousBalance + milkAmount + billItemsTotal + openingBalance - previousJama
+      );
       totalBill += monthTotalBill;
 
-      // Calculate this month's total paid (sum of payments for THIS month only)
       const monthTotalPaid = monthPayments.reduce((sum, p) => sum + p.amount, 0);
-      
-      // Add this month's payments to cumulative total paid (each payment counted only once)
       totalPaid += monthTotalPaid;
 
-      // Calculate remaining for next month (carry forward)
-      previousBalance = Math.max(0, monthTotalBill - monthTotalPaid);
+      const monthNet = monthTotalBill - monthTotalPaid;
+      previousBalance = Math.max(0, monthNet);
+      previousJama = Math.max(0, -monthNet);
 
       isFirstMonthProcessed = true;
     }
 
-    // Remaining amount = Total Bill - Total Paid
-    // totalPaid is calculated month-by-month above, so each payment is counted only once
     const remainingAmount = Math.max(0, totalBill - totalPaid);
 
     // Only include customers with pending payments

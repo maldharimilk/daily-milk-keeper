@@ -57,6 +57,7 @@ const CustomerDetail = () => {
   const [payments, setPayments] = useState<Payment[]>([]);
   const [billItems, setBillItems] = useState<BillItem[]>([]);
   const [previousBalance, setPreviousBalance] = useState<number>(0);
+  const [previousJama, setPreviousJama] = useState<number>(0);
   const [currentDate, setCurrentDate] = useState(new Date());
   const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
   const [isSharingWhatsApp, setIsSharingWhatsApp] = useState(false);
@@ -108,10 +109,12 @@ const CustomerDetail = () => {
       const prevMonthPayments = await getPaymentsByCustomerAndMonth(id, prevYear, prevMonthIndex);
       
       // Calculate previous month's total
-      const prevMonthLiters = prevMonthEntries.reduce((sum, e) => sum + e.totalLtr, 0);
-      const prevMonthMilkAmount =
-        prevMonthLiters *
-        getCustomerPriceForMonth(customer!, prevYear, prevMonthIndex);
+      const prevMonthMilkAmount = computeMonthMilkAmount(
+        prevMonthEntries,
+        customer!,
+        prevYear,
+        prevMonthIndex
+      );
       const prevMonthBillItemsTotal = prevMonthBillItems.reduce((sum, item) => sum + item.totalAmount, 0);
       
       // For previous month, we need to calculate if it was the first month with entries
@@ -128,9 +131,9 @@ const CustomerDetail = () => {
       // Previous month's total paid
       const prevMonthTotalPaid = prevMonthPayments.reduce((sum, p) => sum + p.amount, 0);
       
-      // Previous balance = previous month's remaining (carries forward)
-      const calculatedPreviousBalance = Math.max(0, prevMonthTotalBill - prevMonthTotalPaid);
-      setPreviousBalance(calculatedPreviousBalance);
+      const prevMonthNet = prevMonthTotalBill - prevMonthTotalPaid;
+      setPreviousBalance(Math.max(0, prevMonthNet));
+      setPreviousJama(Math.max(0, -prevMonthNet));
     }
   };
 
@@ -164,7 +167,9 @@ const CustomerDetail = () => {
         totalAmount,
         totalPaid,
         remainingAmount,
-        previousBalance, // Pass previous balance for PDF display
+        jamaAmount,
+        previousBalance,
+        previousJama,
         language,
         t,
       });
@@ -224,10 +229,16 @@ const CustomerDetail = () => {
   const openingBalance = customer?.openingBalance || 0;
   const isFirstMonth = previousBalance === 0 && entries.length > 0;
   
-  // Total amount = Previous Balance (carried forward from last month) + This Month Milk + Bill Items
-  // Include initial openingBalance only if it's the first month with entries
-  const totalAmount = previousBalance + milkAmount + billItemsTotal + (isFirstMonth ? openingBalance : 0);
-  
+  // Total bill = Baki carried forward + this month − Jama (advance credit) carried forward
+  const totalAmount = Math.max(
+    0,
+    previousBalance +
+      milkAmount +
+      billItemsTotal +
+      (isFirstMonth ? openingBalance : 0) -
+      previousJama
+  );
+
   // Calculate total paid for THIS MONTH ONLY (not all payments)
   // Payments must be filtered by current month to prevent double counting
   const currentYear = currentDate.getFullYear();
@@ -240,8 +251,8 @@ const CustomerDetail = () => {
   // Total paid for this month only (each payment counted only once in its specific month)
   const totalPaid = currentMonthPayments.reduce((sum, p) => sum + p.amount, 0);
   
-  // Remaining amount for this month
   const remainingAmount = Math.max(0, totalAmount - totalPaid);
+  const jamaAmount = Math.max(0, totalPaid - totalAmount);
 
   const handleDeleteBillItem = async (itemId: string) => {
     if (confirm(t("billItem.confirmDelete") || "Are you sure you want to delete this item?")) {
@@ -285,7 +296,9 @@ const CustomerDetail = () => {
         totalAmount,
         totalPaid,
         remainingAmount,
+        jamaAmount,
         previousBalance,
+        previousJama,
         language,
         t,
       });
@@ -561,14 +574,28 @@ const CustomerDetail = () => {
               <div className="min-w-0 flex-1">
                 <p className="text-xs sm:text-sm text-muted-foreground break-words">{t("detail.totalBill")}</p>
                 <p className="font-heading text-lg sm:text-2xl font-bold break-words">₹{formatNumber(totalAmount, language)}</p>
-                {(previousBalance > 0 || (isFirstMonth && openingBalance > 0)) && (
+                {(previousBalance > 0 ||
+                  previousJama > 0 ||
+                  (isFirstMonth && openingBalance > 0)) && (
                   <p className="text-xs text-muted-foreground mt-1 break-words">
                     {previousBalance > 0 && (
-                      <span>{t("billing.previousBalance") || "Previous Balance"}: ₹{formatNumber(previousBalance, language)}</span>
+                      <span>
+                        {t("billing.previousBalance")}: ₹{formatNumber(previousBalance, language)}
+                      </span>
                     )}
-                    {previousBalance > 0 && isFirstMonth && openingBalance > 0 && <span> + </span>}
+                    {previousBalance > 0 && previousJama > 0 && <span> · </span>}
+                    {previousJama > 0 && (
+                      <span className="text-green-700 dark:text-green-400">
+                        {t("detail.jamaCarried")}: −₹{formatNumber(previousJama, language)}
+                      </span>
+                    )}
+                    {(previousBalance > 0 || previousJama > 0) &&
+                      isFirstMonth &&
+                      openingBalance > 0 && <span> · </span>}
                     {isFirstMonth && openingBalance > 0 && (
-                      <span>{t("customer.openingBalanceLabel") || "Baki Rakam"}: ₹{formatNumber(openingBalance, language)}</span>
+                      <span>
+                        {t("customer.openingBalanceLabel")}: ₹{formatNumber(openingBalance, language)}
+                      </span>
                     )}
                   </p>
                 )}
@@ -588,16 +615,47 @@ const CustomerDetail = () => {
             </CardContent>
           </Card>
 
-          <Card className={`border-0 bg-gradient-to-br ${remainingAmount > 0 ? 'from-red-500/10 to-red-500/5' : 'from-green-500/10 to-green-500/5'}`}>
+          <Card
+            className={`border-0 bg-gradient-to-br ${
+              jamaAmount > 0
+                ? "from-emerald-500/15 to-emerald-500/5"
+                : remainingAmount > 0
+                  ? "from-red-500/10 to-red-500/5"
+                  : "from-green-500/10 to-green-500/5"
+            }`}
+          >
             <CardContent className="flex items-center gap-3 sm:gap-4 p-4 sm:p-5">
-              <div className={`flex h-10 w-10 sm:h-12 sm:w-12 items-center justify-center rounded-xl text-white flex-shrink-0 ${remainingAmount > 0 ? 'bg-red-500' : 'bg-green-600'}`}>
-                <AlertCircle className="h-5 w-5 sm:h-6 sm:w-6" />
+              <div
+                className={`flex h-10 w-10 sm:h-12 sm:w-12 items-center justify-center rounded-xl text-white flex-shrink-0 ${
+                  jamaAmount > 0 ? "bg-emerald-600" : remainingAmount > 0 ? "bg-red-500" : "bg-green-600"
+                }`}
+              >
+                {jamaAmount > 0 ? (
+                  <Wallet className="h-5 w-5 sm:h-6 sm:w-6" />
+                ) : (
+                  <AlertCircle className="h-5 w-5 sm:h-6 sm:w-6" />
+                )}
               </div>
               <div className="min-w-0 flex-1">
-                <p className="text-xs sm:text-sm text-muted-foreground break-words">{t("detail.remaining")}</p>
-                <p className={`font-heading text-lg sm:text-2xl font-bold break-words ${remainingAmount > 0 ? 'text-red-500' : 'text-green-600'}`}>
-                  ₹{formatNumber(remainingAmount, language)}
+                <p className="text-xs sm:text-sm text-muted-foreground break-words">
+                  {jamaAmount > 0 ? t("detail.jama") : t("detail.remaining")}
                 </p>
+                <p
+                  className={`font-heading text-lg sm:text-2xl font-bold break-words ${
+                    jamaAmount > 0
+                      ? "text-emerald-700 dark:text-emerald-400"
+                      : remainingAmount > 0
+                        ? "text-red-500"
+                        : "text-green-600"
+                  }`}
+                >
+                  ₹{formatNumber(jamaAmount > 0 ? jamaAmount : remainingAmount, language)}
+                </p>
+                {jamaAmount > 0 && (
+                  <p className="text-[10px] sm:text-xs text-muted-foreground mt-0.5">
+                    {t("detail.jamaDesc")}
+                  </p>
+                )}
               </div>
             </CardContent>
           </Card>
