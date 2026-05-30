@@ -385,7 +385,8 @@ export const translations = {
     "billItem.deleted": "Item Deleted",
     "billItem.deletedDesc": "Item has been removed from the bill",
     // Public Bill Page
-    "publicBill.copyLink": "Copy View Link",
+    "publicBill.copyLink": "Copy View Link (this month)",
+    "publicBill.copyLinkDesc": "Opens {month} bill when customer opens the link",
     "publicBill.copied": "Copied!",
     "publicBill.linkCopied": "Link Copied!",
     "publicBill.linkCopiedDesc": "Share this link with your customer",
@@ -976,7 +977,8 @@ export const translations = {
     "billItem.deleted": "આઇટમ કાઢી નાખી",
     "billItem.deletedDesc": "આઇટમ બિલમાંથી દૂર કરવામાં આવી છે",
     // Public Bill Page
-    "publicBill.copyLink": "વ્યૂ લિંક કૉપી કરો",
+    "publicBill.copyLink": "વ્યૂ લિંક કૉપી કરો (આ મહિનો)",
+    "publicBill.copyLinkDesc": "ગ્રાહક લિંક ખોલે ત્યારે {month} નું બિલ દેખાશે",
     "publicBill.copied": "કૉપી કર્યું!",
     "publicBill.linkCopied": "લિંક કૉપી કરી!",
     "publicBill.linkCopiedDesc": "આ લિંક તમારા ગ્રાહક સાથે શેર કરો",

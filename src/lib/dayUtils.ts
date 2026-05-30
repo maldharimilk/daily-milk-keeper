@@ -84,3 +84,17 @@ export const dateBelongsToMonth = (date: string, year: number, month: number): b
   const d = parseDateLocal(date);
   return d.getFullYear() === year && d.getMonth() === month;
 };
+
+/** URL query for public bill: ?m=2026-06 */
+export const monthToQueryParam = (date: Date): string => {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  return `${y}-${m}`;
+};
+
+export const monthFromQueryParam = (param: string | null): Date | null => {
+  if (!param || !/^\d{4}-\d{2}$/.test(param)) return null;
+  const [y, m] = param.split("-").map(Number);
+  if (m < 1 || m > 12) return null;
+  return new Date(y, m - 1, 1);
+};

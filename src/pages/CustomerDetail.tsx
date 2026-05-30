@@ -31,7 +31,7 @@ import { Customer, DailyEntry, Payment, BillItem } from "@/types/milk";
 import { getCustomersAsync, getEntriesByCustomerAndMonth, getPaymentsByCustomer, getPaymentsByCustomerAndMonth, getBillItemsByCustomerAndMonth, deleteBillItem, updateCustomer } from "@/lib/storage";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { formatNumber, formatDecimal } from "@/lib/numberUtils";
-import { translateMonthName } from "@/lib/dayUtils";
+import { monthToQueryParam, translateMonthName } from "@/lib/dayUtils";
 import { downloadCustomerBillPDF, generateCustomerBillPDF } from "@/lib/pdfGenerator";
 import { shareBillPdfOnWhatsApp } from "@/lib/shareBillPdf";
 import EditCustomerDialog from "@/components/EditCustomerDialog";
@@ -274,10 +274,10 @@ const CustomerDetail = () => {
     }
   };
 
-  const getViewLink = (): string | null => {
+  const getViewLink = (forMonth: Date = currentDate): string | null => {
     if (!customer?.viewToken) return null;
     const baseUrl = window.location.origin;
-    return `${baseUrl}/view/bill/${customer.viewToken}`;
+    return `${baseUrl}/view/bill/${customer.viewToken}?m=${monthToQueryParam(forMonth)}`;
   };
 
   const handleShareWhatsApp = async () => {
@@ -352,9 +352,10 @@ const CustomerDetail = () => {
     try {
       await navigator.clipboard.writeText(link);
       setCopied(true);
+      const monthLabel = `${translateMonthName(format(currentDate, "MMMM"), language, true)} ${formatNumber(currentDate.getFullYear(), language)}`;
       toast({
         title: t("publicBill.linkCopied"),
-        description: t("publicBill.linkCopiedDesc"),
+        description: t("publicBill.copyLinkDesc").replace("{month}", monthLabel),
       });
       setTimeout(() => setCopied(false), 2000);
     } catch (err) {

@@ -1,7 +1,13 @@
 import { useState, useEffect } from "react";
-import { useParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 import { format, subMonths, addMonths } from "date-fns";
-import { dateBelongsToMonth, monthDateRange, parseDateLocal } from "@/lib/dayUtils";
+import {
+  dateBelongsToMonth,
+  monthDateRange,
+  monthFromQueryParam,
+  monthToQueryParam,
+  parseDateLocal,
+} from "@/lib/dayUtils";
 import { computeMonthMilkAmount } from "@/lib/dualMilkUtils";
 import { supabase } from "@/lib/supabase";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -62,17 +68,35 @@ interface BillItem {
 
 const PublicBill = () => {
   const { token } = useParams<{ token: string }>();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [entries, setEntries] = useState<DailyEntry[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [billItems, setBillItems] = useState<BillItem[]>([]);
-  const [currentDate, setCurrentDate] = useState(new Date());
+  const [currentDate, setCurrentDate] = useState(() => {
+    const fromUrl = monthFromQueryParam(new URLSearchParams(window.location.search).get("m"));
+    return fromUrl ?? new Date();
+  });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    const fromUrl = monthFromQueryParam(searchParams.get("m"));
+    if (fromUrl) {
+      setCurrentDate(fromUrl);
+    }
+  }, [token, searchParams.get("m")]);
+
+  useEffect(() => {
     loadBillData();
   }, [token, currentDate]);
+
+  const setViewMonth = (date: Date) => {
+    setCurrentDate(date);
+    const next = new URLSearchParams(searchParams);
+    next.set("m", monthToQueryParam(date));
+    setSearchParams(next, { replace: true });
+  };
 
   const loadBillData = async () => {
     if (!token) {
@@ -161,11 +185,11 @@ const PublicBill = () => {
   };
 
   const handlePrevMonth = () => {
-    setCurrentDate((prev) => subMonths(prev, 1));
+    setViewMonth(subMonths(currentDate, 1));
   };
 
   const handleNextMonth = () => {
-    setCurrentDate((prev) => addMonths(prev, 1));
+    setViewMonth(addMonths(currentDate, 1));
   };
 
   const viewYear = currentDate.getFullYear();
