@@ -16,7 +16,13 @@ import {
   BILL_PDF_INSTRUCTIONS_LINES,
   BILL_PDF_INSTRUCTIONS_TITLE,
 } from "./billPdfInstructions";
-import { renderGujaratiInstructionsImage } from "./renderGujaratiForPdf";
+import {
+  renderGujaratiInstructionsImage,
+  renderGujaratiTextLines,
+  type GujaratiTextLine,
+} from "./renderGujaratiForPdf";
+import { translateMonthName, translateDayName } from "./dayUtils";
+import { normalizeEntryDateStr } from "./storage";
 
 // Dynamic import for QR code generation
 const generateQRCode = async (text: string): Promise<string> => {
@@ -156,9 +162,15 @@ export const generateCustomerBillPDF = async (
     }
   }
 
-  // Force English language for PDF generation to avoid garbled Gujarati characters
-  // jsPDF default fonts don't support Gujarati, so all PDF content will be in English
-  const tEn = (key: string) => getTranslation(key, "en");
+  const useGu = language === "gu";
+  const tPdf = (key: string) => getTranslation(key, useGu ? "gu" : "en");
+  const formatAmount = (amount: number) => {
+    const prefix = useGu ? "Rs. " : "Rs. ";
+    return prefix + amount.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  };
+  const contentWidthMm = () => pageWidth - margin * 2;
+  const TABLE_ROW_H = 3.2;
+  const TABLE_FONT = 7;
 
   const doc = new PDF({
     orientation: "portrait",
@@ -167,11 +179,10 @@ export const generateCustomerBillPDF = async (
   });
 
   const pageWidth = doc.internal.pageSize.getWidth();
-  const margin = 15;
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const margin = 12;
   let yPos = margin;
 
-  // Helper function to add text
-  // All PDF text will be in English to ensure proper rendering
   const addText = (text: string, x: number, y: number, size: number = 12, style: string = "normal", align: string = "left") => {
     doc.setFontSize(size);
     doc.setFont("helvetica", style);
@@ -201,11 +212,22 @@ export const generateCustomerBillPDF = async (
     doc.line(x1, y1, x2, y2);
   };
 
-  const ensurePageSpace = (minY = 270) => {
-    if (yPos > minY) {
+  const ensurePageSpace = (neededMm = 25) => {
+    if (yPos + neededMm > pageHeight - margin - 10) {
       doc.addPage();
       yPos = margin;
     }
+  };
+
+  const addGuImageBlock = async (lines: GujaratiTextLine[]) => {
+    const img = await renderGujaratiTextLines(lines, contentWidthMm());
+    if (!img) return false;
+    const w = contentWidthMm();
+    const h = (img.heightPx / img.widthPx) * w;
+    ensurePageSpace(h + 2);
+    doc.addImage(img.dataUrl, "PNG", margin, yPos, w, h);
+    yPos += h + 2;
+    return true;
   };
 
   const fmtLtrCell = (value: number | null | undefined) => {
@@ -214,72 +236,51 @@ export const generateCustomerBillPDF = async (
   };
 
 
-  // Skip HTML method for now - it's causing blank pages
-  // We'll use the text-based method which works reliably
+  const monthStart = startOfMonth(new Date(year, month));
+  const monthNameEn = format(monthStart, "MMMM");
+  const monthLabel = useGu
+    ? `${translateMonthName(monthNameEn, "gu")} ${year}`
+    : `${monthNameEn} ${year}`;
 
-  // Fallback to original text-based method (for older jsPDF versions or if html fails)
-  // Header - Use user's custom business name
-  addText(businessName, pageWidth / 2, yPos, 20, "bold", "center");
-  yPos += 10;
-
-  addText(tEn("billing.dailyBilling"), pageWidth / 2, yPos, 16, "normal", "center");
-  yPos += 15;
-
-  // Customer Information - Note: Customer name/address may still be in Gujarati if entered in Gujarati
-  // For best results, users should enter customer details in English
-  addText(tEn("customer.name") + ": " + customer.name, margin, yPos, 14, "bold");
-  yPos += 7;
-
-  if (customer.phone) {
-    addText(tEn("customer.phone") + ": " + customer.phone, margin, yPos, 12);
-    yPos += 6;
-  }
-
-  if (customer.address) {
-    addText(tEn("customer.address") + ": " + customer.address, margin, yPos, 12);
-    yPos += 6;
-  }
-
-  // Always use English month and year
-  const monthName = format(new Date(year, month, 1), "MMMM");
-  addText(`${monthName} ${year}`, margin, yPos, 12, "bold");
-  yPos += 10;
-
-  addLine(margin, yPos, pageWidth - margin, yPos);
-  yPos += 8;
-
-  // Monthly Summary - Always in English
-  addText(tEn("billing.monthlySummary"), margin, yPos, 14, "bold");
-  yPos += 7;
-
-  addText(tEn("billing.totalLiters") + ": " + totalLiters.toFixed(1) + " " + tEn("entry.liters"), margin + 5, yPos, 11);
+  addText(businessName, pageWidth / 2, yPos, 15, "bold", "center");
   yPos += 6;
-
-  if (isDualMilkCustomer(customer)) {
-    addText(
-      `${tEn("customer.cowMilk")}: Rs. ${getCowPrice(customer).toFixed(0)}/L | ${tEn("customer.buffaloMilk")}: Rs. ${getBuffaloPrice(customer).toFixed(0)}/L`,
-      margin + 5,
-      yPos,
-      9
-    );
-    yPos += 6;
+  if (!useGu) {
+    addText(tPdf("billing.dailyBilling"), pageWidth / 2, yPos, 10, "normal", "center");
+    yPos += 5;
   }
 
-  // Format amounts without toLocaleString to avoid unwanted prefixes
-  // Use "Rs." instead of "₹" because jsPDF default fonts don't support rupee symbol
-  const formatAmount = (amount: number) => "Rs. " + amount.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  
   // Calculate milk amount and bill items amount separately
   const milkAmount = computeMonthMilkAmount(entries, customer, year, month);
   const billItemsTotal = billItems.reduce((sum, item) => sum + item.totalAmount, 0);
   const openingBalance = customer.openingBalance || 0;
   const isFirstMonth = previousBalance === 0 && entries.length > 0;
   const currentMonthOpeningBalance = isFirstMonth ? openingBalance : 0;
-  
-  addText(tEn("detail.totalBill") + ": " + formatAmount(totalAmount), margin + 5, yPos, 11);
-  yPos += 6;
-  
-  // Show breakdown if there are multiple components
+
+  const summaryLines: GujaratiTextLine[] = [
+    { text: `${tPdf("customer.name")}: ${customer.name}`, bold: true, fontSizePt: 11 },
+  ];
+  if (customer.phone) {
+    summaryLines.push({ text: `${tPdf("customer.phone")}: ${customer.phone}`, fontSizePt: 9 });
+  }
+  if (customer.address) {
+    summaryLines.push({ text: `${tPdf("customer.address")}: ${customer.address}`, fontSizePt: 9 });
+  }
+  summaryLines.push({ text: monthLabel, bold: true, fontSizePt: 10 });
+  summaryLines.push({ text: tPdf("billing.monthlySummary"), bold: true, fontSizePt: 10 });
+  summaryLines.push({
+    text: `${tPdf("billing.totalLiters")}: ${totalLiters.toFixed(1)} ${tPdf("entry.liters")}`,
+    fontSizePt: 9,
+  });
+  if (isDualMilkCustomer(customer)) {
+    summaryLines.push({
+      text: `${tPdf("customer.cowMilk")}: Rs. ${getCowPrice(customer).toFixed(0)}/L | ${tPdf("customer.buffaloMilk")}: Rs. ${getBuffaloPrice(customer).toFixed(0)}/L`,
+      fontSizePt: 8,
+    });
+  }
+  summaryLines.push({
+    text: `${tPdf("detail.totalBill")}: ${formatAmount(totalAmount)}`,
+    fontSizePt: 9,
+  });
   if (
     previousBalance > 0 ||
     previousJama > 0 ||
@@ -287,68 +288,101 @@ export const generateCustomerBillPDF = async (
     currentMonthOpeningBalance > 0
   ) {
     if (previousBalance > 0) {
-      addText("  - " + (tEn("billing.previousBalance") || "Previous Balance") + ": " + formatAmount(previousBalance), margin + 10, yPos, 10);
-      yPos += 5;
+      summaryLines.push({
+        text: `  - ${tPdf("billing.previousBalance")}: ${formatAmount(previousBalance)}`,
+        fontSizePt: 8,
+      });
     }
     if (previousJama > 0) {
-      addText("  - " + (tEn("detail.jamaCarried") || "Jama (advance)") + ": -" + formatAmount(previousJama), margin + 10, yPos, 10);
-      yPos += 5;
+      summaryLines.push({
+        text: `  - ${tPdf("detail.jamaCarried")}: -${formatAmount(previousJama)}`,
+        fontSizePt: 8,
+      });
     }
-    addText("  - Milk: " + formatAmount(milkAmount), margin + 10, yPos, 10);
-    yPos += 5;
+    summaryLines.push({ text: `  - Milk: ${formatAmount(milkAmount)}`, fontSizePt: 8 });
     if (billItems.length > 0) {
-      addText("  - Additional Items: " + formatAmount(billItemsTotal), margin + 10, yPos, 10);
-      yPos += 5;
+      summaryLines.push({
+        text: `  - Additional Items: ${formatAmount(billItemsTotal)}`,
+        fontSizePt: 8,
+      });
     }
     if (currentMonthOpeningBalance > 0) {
-      addText("  - " + (tEn("customer.openingBalanceLabel") || "Opening Balance") + ": " + formatAmount(currentMonthOpeningBalance), margin + 10, yPos, 10);
-      yPos += 5;
+      summaryLines.push({
+        text: `  - ${tPdf("customer.openingBalanceLabel")}: ${formatAmount(currentMonthOpeningBalance)}`,
+        fontSizePt: 8,
+      });
     }
-    yPos += 1; // Small gap after breakdown
   }
-
-  addText(tEn("detail.totalPaid") + ": " + formatAmount(totalPaid), margin + 5, yPos, 11);
-  yPos += 6;
-
+  summaryLines.push({
+    text: `${tPdf("detail.totalPaid")}: ${formatAmount(totalPaid)}`,
+    fontSizePt: 9,
+  });
   if (jamaAmount > 0) {
-    addText((tEn("detail.jama") || "Jama") + ": " + formatAmount(jamaAmount), margin + 5, yPos, 11, "bold");
+    summaryLines.push({
+      text: `${tPdf("detail.jama")}: ${formatAmount(jamaAmount)}`,
+      bold: true,
+      fontSizePt: 9,
+    });
   } else {
-    addText(tEn("detail.remaining") + ": " + formatAmount(remainingAmount), margin + 5, yPos, 11, "bold");
+    summaryLines.push({
+      text: `${tPdf("detail.remaining")}: ${formatAmount(remainingAmount)}`,
+      bold: true,
+      fontSizePt: 9,
+    });
   }
-  yPos += 10;
+
+  if (useGu) {
+    await addGuImageBlock(summaryLines);
+  } else {
+    summaryLines.forEach((line, i) => {
+      addText(line.text, margin, yPos, line.fontSizePt ?? 9, line.bold ? "bold" : "normal");
+      yPos += line.bold ? 4.5 : 4;
+      if (i === 0) yPos += 1;
+    });
+    yPos += 2;
+  }
 
   addLine(margin, yPos, pageWidth - margin, yPos);
-  yPos += 8;
+  yPos += 4;
 
-  // Monthly record table - Always in English
   const dualMilk = isDualMilkCustomer(customer);
   const daysInMonth = getDaysInMonth(new Date(year, month));
-  const monthStart = startOfMonth(new Date(year, month));
+  const entryByDate = new Map(
+    entries.map((e) => [normalizeEntryDateStr(e.date), e])
+  );
 
   if (entries.length > 0 || dualMilk) {
-    addText(tEn("detail.monthlyRecord"), margin, yPos, 14, "bold");
-    yPos += 7;
+    if (useGu) {
+      await addGuImageBlock([{ text: tPdf("detail.monthlyRecord"), bold: true, fontSizePt: 10 }]);
+    } else {
+      addText(tPdf("detail.monthlyRecord"), margin, yPos, 10, "bold");
+      yPos += 4;
+    }
 
     if (dualMilk) {
       // Cow + Buffalo columns (matches app monthly table)
       const colWidths = [16, 18, 18, 22, 22, 16, 28];
       const headers = [
-        tEn("detail.day"),
-        tEn("customer.cowMilk") + " AM",
-        tEn("customer.cowMilk") + " PM",
-        tEn("customer.buffaloMilk") + " AM",
-        tEn("customer.buffaloMilk") + " PM",
-        tEn("entry.total"),
-        tEn("billing.amount"),
+        tPdf("detail.day"),
+        tPdf("customer.cowMilk") + " AM",
+        tPdf("customer.cowMilk") + " PM",
+        tPdf("customer.buffaloMilk") + " AM",
+        tPdf("customer.buffaloMilk") + " PM",
+        tPdf("entry.total"),
+        tPdf("billing.amount"),
       ];
-      let xPos = margin;
-      headers.forEach((header, index) => {
-        addText(header, xPos, yPos, 7, "bold");
-        xPos += colWidths[index];
-      });
-      yPos += 5;
-      addLine(margin, yPos, pageWidth - margin, yPos);
-      yPos += 4;
+      if (useGu) {
+        await addGuImageBlock(headers.map((h) => ({ text: h, bold: true, fontSizePt: 7 })));
+      } else {
+        let xPos = margin;
+        headers.forEach((header, index) => {
+          addText(header, xPos, yPos, TABLE_FONT, "bold");
+          xPos += colWidths[index];
+        });
+        yPos += 4;
+        addLine(margin, yPos, pageWidth - margin, yPos);
+        yPos += 3;
+      }
 
       let sumCowM = 0;
       let sumCowE = 0;
@@ -356,15 +390,16 @@ export const generateCustomerBillPDF = async (
       let sumBufE = 0;
 
       for (let i = 0; i < daysInMonth; i++) {
-        ensurePageSpace();
         const date = addDays(monthStart, i);
         const dateStr = format(date, "yyyy-MM-dd");
-        const raw = entries.find((e) => e.date === dateStr);
+        const raw = entryByDate.get(dateStr);
         const dayNum = i + 1;
-        const dayName = format(date, "EEE");
+        const dayName = useGu
+          ? translateDayName(format(date, "EEE"), "gu")
+          : format(date, "EEE");
 
-        xPos = margin;
-        addText(`${dayNum} ${dayName}`, xPos, yPos, 7);
+        let xPos = margin;
+        addText(`${dayNum} ${dayName}`, xPos, yPos, TABLE_FONT);
         xPos += colWidths[0];
 
         if (raw) {
@@ -379,33 +414,32 @@ export const generateCustomerBillPDF = async (
           sumBufM += bufM;
           sumBufE += bufE;
 
-          addText(fmtLtrCell(cowM), xPos, yPos, 7);
+          addText(fmtLtrCell(cowM), xPos, yPos, TABLE_FONT);
           xPos += colWidths[1];
-          addText(fmtLtrCell(cowE), xPos, yPos, 7);
+          addText(fmtLtrCell(cowE), xPos, yPos, TABLE_FONT);
           xPos += colWidths[2];
-          addText(fmtLtrCell(bufM), xPos, yPos, 7);
+          addText(fmtLtrCell(bufM), xPos, yPos, TABLE_FONT);
           xPos += colWidths[3];
-          addText(fmtLtrCell(bufE), xPos, yPos, 7);
+          addText(fmtLtrCell(bufE), xPos, yPos, TABLE_FONT);
           xPos += colWidths[4];
-          addText(entry.totalLtr.toFixed(1), xPos, yPos, 7);
+          addText(entry.totalLtr.toFixed(1), xPos, yPos, TABLE_FONT);
           xPos += colWidths[5];
-          addText(formatAmount(amount), xPos, yPos, 7);
+          addText(formatAmount(amount), xPos, yPos, TABLE_FONT);
         } else {
           for (let c = 1; c < colWidths.length; c++) {
-            addText("-", xPos, yPos, 7);
+            addText("-", xPos, yPos, TABLE_FONT);
             xPos += colWidths[c];
           }
         }
-        yPos += 4;
+        yPos += TABLE_ROW_H;
       }
 
-      yPos += 2;
+      yPos += 1;
       addLine(margin, yPos, pageWidth - margin, yPos);
-      yPos += 5;
-      ensurePageSpace();
+      yPos += 3;
 
-      xPos = margin;
-      addText(tEn("detail.monthlyRecord"), xPos, yPos, 8, "bold");
+      let xPos = margin;
+      addText(tPdf("billing.grandTotal"), xPos, yPos, TABLE_FONT, "bold");
       xPos += colWidths[0];
       addText(sumCowM.toFixed(1), xPos, yPos, 8, "bold");
       xPos += colWidths[1];
@@ -417,68 +451,75 @@ export const generateCustomerBillPDF = async (
       xPos += colWidths[4];
       addText(totalLiters.toFixed(1), xPos, yPos, 8, "bold");
       xPos += colWidths[5];
-      addText(formatAmount(milkAmount), xPos, yPos, 8, "bold");
-      yPos += 10;
+      addText(formatAmount(milkAmount), xPos, yPos, TABLE_FONT, "bold");
+      yPos += 5;
     } else {
-      // Standard single milk type
-      const colWidths = [15, 30, 25, 25, 25, 35];
+      const colWidths = [12, 26, 20, 20, 18, 28];
       const headers = [
-        tEn("billing.srNo"),
-        tEn("detail.day"),
-        tEn("entry.morning"),
-        tEn("entry.evening"),
-        tEn("entry.total"),
-        tEn("billing.amount"),
+        tPdf("billing.srNo"),
+        tPdf("detail.day"),
+        tPdf("entry.morning"),
+        tPdf("entry.evening"),
+        tPdf("entry.total"),
+        tPdf("billing.amount"),
       ];
-      let xPos = margin;
+      if (useGu) {
+        await addGuImageBlock(headers.map((h) => ({ text: h, bold: true, fontSizePt: 7 })));
+      } else {
+        let xPos = margin;
+        headers.forEach((header, index) => {
+          addText(header, xPos, yPos, TABLE_FONT, "bold");
+          xPos += colWidths[index];
+        });
+        yPos += 4;
+        addLine(margin, yPos, pageWidth - margin, yPos);
+        yPos += 3;
+      }
 
-      headers.forEach((header, index) => {
-        addText(header, xPos, yPos, 10, "bold");
-        xPos += colWidths[index];
-      });
-      yPos += 6;
-      addLine(margin, yPos, pageWidth - margin, yPos);
-      yPos += 5;
+      for (let i = 0; i < daysInMonth; i++) {
+        const date = addDays(monthStart, i);
+        const dateStr = format(date, "yyyy-MM-dd");
+        const raw = entryByDate.get(dateStr);
+        const dayNum = i + 1;
+        const dayName = useGu
+          ? translateDayName(format(date, "EEE"), "gu")
+          : format(date, "EEE");
 
-      entries.forEach((entry, index) => {
-        ensurePageSpace(250);
+        let xPos = margin;
+        const normalized = raw ? normalizeEntry(raw, customer) : null;
+        const amount = normalized ? computeEntryDayAmount(normalized, customer) : 0;
+        const morning = normalized?.morningLtr ?? 0;
+        const evening = normalized?.eveningLtr ?? 0;
+        const totalLtr = normalized?.totalLtr ?? 0;
 
-        const entryDate = new Date(entry.date + "T12:00:00");
-        const dayName = format(entryDate, "EEE");
-        const day = entryDate.getDate();
-        const normalized = normalizeEntry(entry, customer);
-        const amount = computeEntryDayAmount(normalized, customer);
-
-        xPos = margin;
-        addText(String(index + 1), xPos, yPos, 9);
+        addText(String(dayNum), xPos, yPos, TABLE_FONT);
         xPos += colWidths[0];
-        addText(`${day} (${dayName})`, xPos, yPos, 9);
+        addText(`${dayNum} (${dayName})`, xPos, yPos, TABLE_FONT);
         xPos += colWidths[1];
-        addText(entry.morningLtr.toFixed(1) + "L", xPos, yPos, 9);
+        addText(morning.toFixed(1) + "L", xPos, yPos, TABLE_FONT);
         xPos += colWidths[2];
-        addText(entry.eveningLtr.toFixed(1) + "L", xPos, yPos, 9);
+        addText(evening.toFixed(1) + "L", xPos, yPos, TABLE_FONT);
         xPos += colWidths[3];
-        addText(entry.totalLtr.toFixed(1) + "L", xPos, yPos, 9);
+        addText(totalLtr.toFixed(1) + "L", xPos, yPos, TABLE_FONT);
         xPos += colWidths[4];
-        addText(formatAmount(amount), xPos, yPos, 9);
-        yPos += 6;
-      });
+        addText(formatAmount(amount), xPos, yPos, TABLE_FONT);
+        yPos += TABLE_ROW_H;
+      }
 
-      yPos += 5;
+      yPos += 1;
       addLine(margin, yPos, pageWidth - margin, yPos);
-      yPos += 6;
-      ensurePageSpace();
+      yPos += 3;
 
-      addText(tEn("billing.grandTotal"), margin + colWidths[0] + colWidths[1], yPos, 11, "bold");
+      addText(tPdf("billing.grandTotal"), margin + colWidths[0] + colWidths[1], yPos, 8, "bold");
       addText(
         totalLiters.toFixed(1) + "L",
         margin + colWidths[0] + colWidths[1] + colWidths[2] + colWidths[3],
         yPos,
-        11,
+        8,
         "bold"
       );
-      addText(formatAmount(totalAmount), pageWidth - margin - colWidths[5], yPos, 11, "bold", "right");
-      yPos += 10;
+      addText(formatAmount(totalAmount), pageWidth - margin - colWidths[5], yPos, 8, "bold", "right");
+      yPos += 5;
     }
   }
 
@@ -492,7 +533,7 @@ export const generateCustomerBillPDF = async (
     addLine(margin, yPos, pageWidth - margin, yPos);
     yPos += 8;
 
-    addText(tEn("billItem.additionalItems"), margin, yPos, 14, "bold");
+    addText(tPdf("billItem.additionalItems"), margin, yPos, 10, "bold");
     yPos += 7;
 
     // Table Header - Use shorter headers to prevent overlap
@@ -564,38 +605,35 @@ export const generateCustomerBillPDF = async (
     yPos += 10;
   }
 
-  // Payments Section - Always in English
-  if (payments.length > 0) {
-    if (yPos > 220) {
-      doc.addPage();
-      yPos = margin;
-    }
+  const monthPayments = payments.filter((p) => {
+    const d = new Date(normalizeEntryDateStr(p.date) + "T12:00:00");
+    return d.getFullYear() === year && d.getMonth() === month;
+  });
+
+  if (monthPayments.length > 0) {
+    ensurePageSpace(30);
 
     addLine(margin, yPos, pageWidth - margin, yPos);
-    yPos += 8;
+    yPos += 4;
 
-    addText(tEn("detail.totalPaid") + " " + tEn("detail.monthlyRecord"), margin, yPos, 14, "bold");
-    yPos += 7;
+    if (useGu) {
+      await addGuImageBlock([
+        { text: `${tPdf("detail.totalPaid")} — ${tPdf("detail.monthlyRecord")}`, bold: true, fontSizePt: 9 },
+      ]);
+    } else {
+      addText(`${tPdf("detail.totalPaid")} — ${tPdf("detail.monthlyRecord")}`, margin, yPos, 9, "bold");
+      yPos += 4;
+    }
 
-    payments.forEach((payment) => {
-      if (yPos > 250) {
-        doc.addPage();
-        yPos = margin;
-      }
-
-      // Always use English date format
-      const paymentDate = new Date(payment.date);
+    monthPayments.forEach((payment) => {
+      const paymentDate = new Date(normalizeEntryDateStr(payment.date) + "T12:00:00");
       const dateStr = `${paymentDate.getDate()} ${format(paymentDate, "MMM")} ${paymentDate.getFullYear()}`;
-      
-      // Format payment amount without toLocaleString to avoid unwanted prefixes
-      // Use "Rs." instead of "₹" because jsPDF default fonts don't support rupee symbol
-      const formattedPaymentAmount = "Rs. " + payment.amount.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-      addText(dateStr + " - " + formattedPaymentAmount, margin + 5, yPos, 10);
+      addText(`${dateStr} - ${formatAmount(payment.amount)}`, margin + 3, yPos, 8);
       if (payment.note) {
-        addText("(" + payment.note + ")", margin + 5, yPos + 4, 9, "italic");
-        yPos += 4;
+        yPos += 3;
+        addText(`(${payment.note})`, margin + 3, yPos, 7, "italic");
       }
-      yPos += 6;
+      yPos += 4;
     });
   }
 
@@ -613,18 +651,20 @@ export const generateCustomerBillPDF = async (
   // Show QR code in every bill if user has set their UPI ID (regardless of remaining amount)
   // This prevents customers from asking for UPI ID repeatedly
   if (upiId) {
-    // Check if we need a new page
-    if (yPos > 180) {
-      doc.addPage();
-      yPos = margin;
-    }
+    ensurePageSpace(55);
 
     addLine(margin, yPos, pageWidth - margin, yPos);
-    yPos += 10;
+    yPos += 4;
 
-    // Payment section header
-    addText("Pay via UPI", pageWidth / 2, yPos, 14, "bold", "center");
-    yPos += 8;
+    if (useGu) {
+      await addGuImageBlock([
+        { text: tPdf("billing.payViaUpi"), bold: true, fontSizePt: 10 },
+        { text: tPdf("billing.scanQrPay"), fontSizePt: 8 },
+      ]);
+    } else {
+      addText(tPdf("billing.payViaUpi"), pageWidth / 2, yPos, 10, "bold", "center");
+      yPos += 4;
+    }
 
     // Generate UPI payment URL
     // If remaining amount is 0, use it anyway (customer can modify amount in their UPI app)
@@ -644,52 +684,58 @@ export const generateCustomerBillPDF = async (
       
       if (qrCodeDataUrl) {
         // Calculate QR code position (center of page)
-        const qrSize = 50; // 50mm
+        const qrSize = 38;
         const qrX = (pageWidth - qrSize) / 2;
-        const qrY = yPos;
+        doc.addImage(qrCodeDataUrl, "PNG", qrX, yPos, qrSize, qrSize);
+        yPos += qrSize + 3;
 
-        // Add QR code image to PDF
-        doc.addImage(qrCodeDataUrl, "PNG", qrX, qrY, qrSize, qrSize);
-        yPos += qrSize + 5;
-
-        // Add instruction text
-        addText("Scan QR code to pay", pageWidth / 2, yPos, 10, "normal", "center");
-        yPos += 6;
-
-        // Add UPI ID
-        addText("UPI ID: " + upiId, pageWidth / 2, yPos, 10, "bold", "center");
-        yPos += 6;
-
-        // Add amount (show remaining amount if > 0, otherwise show "Any amount")
+        const upiLines: GujaratiTextLine[] = [
+          { text: `${tPdf("billing.upiIdLabel")}: ${upiId}`, fontSizePt: 9 },
+        ];
         if (remainingAmount > 0) {
-          addText("Amount: " + formatAmount(remainingAmount), pageWidth / 2, yPos, 11, "bold", "center");
+          upiLines.push({
+            text: `${tPdf("billing.amount")}: ${formatAmount(remainingAmount)}`,
+            bold: true,
+            fontSizePt: 9,
+          });
         } else {
-          addText("You can pay any amount", pageWidth / 2, yPos, 10, "normal", "center");
+          upiLines.push({ text: tPdf("billing.payAnyAmount"), fontSizePt: 8 });
         }
-        yPos += 8;
-      } else {
-        // Fallback if QR code generation fails
-        addText("UPI ID: " + upiId, pageWidth / 2, yPos, 10, "bold", "center");
-        yPos += 6;
-        if (remainingAmount > 0) {
-          addText("Amount: " + formatAmount(remainingAmount), pageWidth / 2, yPos, 11, "bold", "center");
+        if (useGu) {
+          await addGuImageBlock(upiLines);
         } else {
-          addText("You can pay any amount", pageWidth / 2, yPos, 10, "normal", "center");
+          upiLines.forEach((line) => {
+            addText(line.text, pageWidth / 2, yPos, line.fontSizePt ?? 9, line.bold ? "bold" : "normal", "center");
+            yPos += 4;
+          });
         }
-        yPos += 6;
-        addText("Please pay using any UPI app", pageWidth / 2, yPos, 9, "normal", "center");
-        yPos += 8;
-      }
-    } catch (error) {
-      // Fallback if QR code fails
-      addText("UPI ID: " + upiId, pageWidth / 2, yPos, 10, "bold", "center");
-      yPos += 6;
-      if (remainingAmount > 0) {
-        addText("Amount: " + formatAmount(remainingAmount), pageWidth / 2, yPos, 11, "bold", "center");
+        yPos += 2;
       } else {
-        addText("You can pay any amount", pageWidth / 2, yPos, 10, "normal", "center");
+        if (useGu) {
+          await addGuImageBlock([
+            { text: `${tPdf("billing.upiIdLabel")}: ${upiId}`, bold: true, fontSizePt: 9 },
+            {
+              text:
+                remainingAmount > 0
+                  ? `${tPdf("billing.amount")}: ${formatAmount(remainingAmount)}`
+                  : tPdf("billing.payAnyAmount"),
+              fontSizePt: 8,
+            },
+          ]);
+        } else {
+          addText(`${tPdf("billing.upiIdLabel")}: ${upiId}`, pageWidth / 2, yPos, 9, "bold", "center");
+          yPos += 4;
+          if (remainingAmount > 0) {
+            addText(`${tPdf("billing.amount")}: ${formatAmount(remainingAmount)}`, pageWidth / 2, yPos, 9, "bold", "center");
+          } else {
+            addText(tPdf("billing.payAnyAmount"), pageWidth / 2, yPos, 8, "normal", "center");
+          }
+          yPos += 4;
+        }
       }
-      yPos += 8;
+    } catch {
+      addText(`${tPdf("billing.upiIdLabel")}: ${upiId}`, pageWidth / 2, yPos, 9, "bold", "center");
+      yPos += 5;
     }
   }
 
@@ -699,46 +745,39 @@ export const generateCustomerBillPDF = async (
     BILL_PDF_INSTRUCTIONS_LINES
   );
   if (instructionsImage) {
-    if (yPos > 200) {
-      doc.addPage();
-      yPos = margin;
-    }
-
     addLine(margin, yPos, pageWidth - margin, yPos);
-    yPos += 6;
+    yPos += 3;
 
-    const contentWidthMm = pageWidth - margin * 2;
-    const imageHeightMm =
-      (instructionsImage.heightPx / instructionsImage.widthPx) * contentWidthMm;
-
-    if (yPos + imageHeightMm > 265) {
-      doc.addPage();
-      yPos = margin;
+    const w = contentWidthMm();
+    let imageHeightMm = (instructionsImage.heightPx / instructionsImage.widthPx) * w;
+    const footerReserve = 14;
+    const maxHeight = pageHeight - margin - footerReserve - yPos;
+    if (imageHeightMm > maxHeight && maxHeight > 8) {
+      imageHeightMm = maxHeight;
     }
-
-    doc.addImage(
-      instructionsImage.dataUrl,
-      "PNG",
-      margin,
-      yPos,
-      contentWidthMm,
-      imageHeightMm
-    );
-    yPos += imageHeightMm + 6;
+    if (imageHeightMm > 8) {
+      doc.addImage(instructionsImage.dataUrl, "PNG", margin, yPos, w, imageHeightMm);
+      yPos += imageHeightMm + 2;
+    }
   }
 
-  // Footer
   const totalPages = doc.internal.pages.length - 1;
   for (let i = 1; i <= totalPages; i++) {
     doc.setPage(i);
-    addText(`Page ${i} of ${totalPages}`, pageWidth / 2, doc.internal.pageSize.getHeight() - 10, 8, "normal", "center");
-    addText("Generated on: " + format(new Date(), "dd MMM yyyy"), pageWidth / 2, doc.internal.pageSize.getHeight() - 5, 8, "normal", "center");
+    const pageLabel = useGu
+      ? `${i} / ${totalPages}`
+      : tPdf("billing.pageOf")
+          .replace("{page}", String(i))
+          .replace("{total}", String(totalPages));
+    const genLabel = useGu
+      ? `${format(new Date(), "dd MMM yyyy")}`
+      : `${tPdf("billing.generatedOn")}: ${format(new Date(), "dd MMM yyyy")}`;
+    addText(pageLabel, pageWidth / 2, pageHeight - 10, 7, "normal", "center");
+    addText(genLabel, pageWidth / 2, pageHeight - 5, 7, "normal", "center");
   }
 
-  // Generate filename - Use English month name (already defined above)
-  // Clean customer name for filename (remove special characters that might be garbled)
   const cleanCustomerName = customer.name.replace(/[^\w\s-]/g, "").replace(/\s+/g, "_");
-  const fileName = `${cleanCustomerName}_${monthName}_${year}.pdf`.replace(/\s+/g, "_");
+  const fileName = `${cleanCustomerName}_${monthNameEn}_${year}.pdf`.replace(/\s+/g, "_");
 
   const blob = doc.output("blob") as Blob;
   return { blob, fileName };
