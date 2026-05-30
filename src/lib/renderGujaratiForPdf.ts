@@ -25,12 +25,22 @@ export type GujaratiTextLine = {
   bold?: boolean;
 };
 
+export type GujaratiRenderOptions = {
+  widthMm?: number;
+  /** Tighter line spacing for summary blocks (matches English bill density) */
+  compact?: boolean;
+};
+
 /** Render Gujarati lines as a PNG for embedding in jsPDF (Helvetica cannot render Gujarati). */
 export const renderGujaratiTextLines = async (
   lines: GujaratiTextLine[],
-  widthMm = 170
+  widthMm = 170,
+  options: GujaratiRenderOptions = {}
 ): Promise<{ dataUrl: string; widthPx: number; heightPx: number } | null> => {
   if (typeof document === "undefined" || lines.length === 0) return null;
+
+  const compact = options.compact ?? false;
+  const w = options.widthMm ?? widthMm;
 
   try {
     await ensureGujaratiFont();
@@ -41,11 +51,11 @@ export const renderGujaratiTextLines = async (
       "position:fixed",
       "left:-10000px",
       "top:0",
-      `width:${widthMm}mm`,
-      "padding:3mm 2mm",
+      `width:${w}mm`,
+      compact ? "padding:1mm 0" : "padding:3mm 2mm",
       'font-family:"Noto Sans Gujarati",sans-serif',
       "font-size:11pt",
-      "line-height:1.5",
+      compact ? "line-height:1.2" : "line-height:1.5",
       "color:#000",
       "background:#fff",
       "box-sizing:border-box",
@@ -53,9 +63,9 @@ export const renderGujaratiTextLines = async (
 
     lines.forEach((line) => {
       const p = document.createElement("p");
-      p.style.cssText = `margin:0 0 2px 0;font-size:${line.fontSizePt ?? 10}pt;${
-        line.bold ? "font-weight:600;" : "font-weight:400;"
-      }`;
+      p.style.cssText = `margin:0;font-size:${line.fontSizePt ?? 10}pt;${
+        compact ? "padding:0 0 1px 0;" : "margin:0 0 2px 0;"
+      }${line.bold ? "font-weight:600;" : "font-weight:400;"}`;
       p.textContent = line.text;
       container.appendChild(p);
     });
@@ -71,6 +81,68 @@ export const renderGujaratiTextLines = async (
     };
   } catch (error) {
     console.warn("Could not render Gujarati text block:", error);
+    return null;
+  }
+};
+
+/** One horizontal row of Gujarati column headers (matches English table header layout). */
+export const renderGujaratiTableHeaderRow = async (
+  cells: string[],
+  colWidthsMm: number[],
+  totalWidthMm: number,
+  fontSizePt = 10
+): Promise<{ dataUrl: string; widthPx: number; heightPx: number } | null> => {
+  if (typeof document === "undefined" || cells.length === 0) return null;
+
+  try {
+    await ensureGujaratiFont();
+    const html2canvas = (await import("html2canvas")).default;
+
+    const container = document.createElement("div");
+    container.style.cssText = [
+      "position:fixed",
+      "left:-10000px",
+      "top:0",
+      `width:${totalWidthMm}mm`,
+      "padding:0",
+      'font-family:"Noto Sans Gujarati",sans-serif',
+      "color:#000",
+      "background:#fff",
+      "box-sizing:border-box",
+    ].join(";");
+
+    const row = document.createElement("div");
+    row.style.cssText = "display:flex;flex-direction:row;align-items:flex-end;width:100%;";
+
+    cells.forEach((text, index) => {
+      const cell = document.createElement("div");
+      const w = colWidthsMm[index] ?? 20;
+      cell.style.cssText = [
+        `flex:0 0 ${w}mm`,
+        `width:${w}mm`,
+        `max-width:${w}mm`,
+        `font-size:${fontSizePt}pt`,
+        "font-weight:600",
+        "line-height:1.15",
+        "overflow:hidden",
+        "word-break:break-word",
+      ].join(";");
+      cell.textContent = text;
+      row.appendChild(cell);
+    });
+
+    container.appendChild(row);
+    document.body.appendChild(container);
+    const canvas = await html2canvas(container, { scale: 2.5, backgroundColor: "#ffffff" });
+    document.body.removeChild(container);
+
+    return {
+      dataUrl: canvas.toDataURL("image/png"),
+      widthPx: canvas.width,
+      heightPx: canvas.height,
+    };
+  } catch (error) {
+    console.warn("Could not render Gujarati table header row:", error);
     return null;
   }
 };

@@ -19,6 +19,7 @@ import {
 import {
   renderGujaratiInstructionsImage,
   renderGujaratiTextLines,
+  renderGujaratiTableHeaderRow,
   type GujaratiTextLine,
 } from "./renderGujaratiForPdf";
 import { translateMonthName } from "./dayUtils";
@@ -222,8 +223,8 @@ export const generateCustomerBillPDF = async (
     }
   };
 
-  const addGuImageBlock = async (lines: GujaratiTextLine[]) => {
-    const img = await renderGujaratiTextLines(lines, contentWidthMm());
+  const addGuImageBlock = async (lines: GujaratiTextLine[], compact = false) => {
+    const img = await renderGujaratiTextLines(lines, contentWidthMm(), { compact });
     if (!img) return false;
     const w = contentWidthMm();
     const h = (img.heightPx / img.widthPx) * w;
@@ -232,8 +233,38 @@ export const generateCustomerBillPDF = async (
       yPos = margin;
     }
     doc.addImage(img.dataUrl, "PNG", margin, yPos, w, h);
-    yPos += h + 3;
+    yPos += h + (compact ? 1 : 3);
     return true;
+  };
+
+  const addGuTableHeaderRow = async (headers: string[], colWidths: number[]) => {
+    const img = await renderGujaratiTableHeaderRow(
+      headers,
+      colWidths,
+      contentWidthMm(),
+      HEADER_FONT
+    );
+    if (!img) return false;
+    const w = contentWidthMm();
+    const h = (img.heightPx / img.widthPx) * w;
+    if (yPos + h > pageHeight - margin - 12) {
+      doc.addPage();
+      yPos = margin;
+    }
+    doc.addImage(img.dataUrl, "PNG", margin, yPos, w, h);
+    yPos += h + 2;
+    return true;
+  };
+
+  const drawTableHeadersHelv = (headers: string[], colWidths: number[]) => {
+    let xPos = margin;
+    headers.forEach((header, index) => {
+      addText(header, xPos, yPos, HEADER_FONT, "bold");
+      xPos += colWidths[index];
+    });
+    yPos += 6;
+    addLine(margin, yPos, pageWidth - margin, yPos);
+    yPos += 5;
   };
 
   const addLabelLine = async (text: string, size: number, bold = false) => {
@@ -273,60 +304,146 @@ export const generateCustomerBillPDF = async (
 
   const lbl = (key: string) => (useGu ? tPdf(key) : tHelv(key));
 
-  await addLabelLine(`${lbl("customer.name")}: ${customer.name}`, 14, true);
-  if (customer.phone) {
-    await addLabelLine(`${lbl("customer.phone")}: ${customer.phone}`, 12);
-  }
-  if (customer.address) {
-    await addLabelLine(`${lbl("customer.address")}: ${customer.address}`, 12);
-  }
-  await addLabelLine(monthLabel, 12, true);
+  if (useGu) {
+    const customerLines: GujaratiTextLine[] = [
+      { text: `${tPdf("customer.name")}: ${customer.name}`, bold: true, fontSizePt: 14 },
+    ];
+    if (customer.phone) {
+      customerLines.push({ text: `${tPdf("customer.phone")}: ${customer.phone}`, fontSizePt: 12 });
+    }
+    if (customer.address) {
+      customerLines.push({ text: `${tPdf("customer.address")}: ${customer.address}`, fontSizePt: 12 });
+    }
+    customerLines.push({ text: monthLabel, bold: true, fontSizePt: 12 });
+    await addGuImageBlock(customerLines, true);
 
-  addLine(margin, yPos, pageWidth - margin, yPos);
-  yPos += 8;
+    addLine(margin, yPos, pageWidth - margin, yPos);
+    yPos += 8;
 
-  await addLabelLine(lbl("billing.monthlySummary"), 14, true);
-  await addLabelLine(
-    `${lbl("billing.totalLiters")}: ${totalLiters.toFixed(1)} ${lbl("entry.liters")}`,
-    11
-  );
-  if (isDualMilkCustomer(customer)) {
+    const summaryLines: GujaratiTextLine[] = [
+      { text: tPdf("billing.monthlySummary"), bold: true, fontSizePt: 14 },
+      {
+        text: `${tPdf("billing.totalLiters")}: ${totalLiters.toFixed(1)} ${tPdf("entry.liters")}`,
+        fontSizePt: 11,
+      },
+    ];
+    if (isDualMilkCustomer(customer)) {
+      summaryLines.push({
+        text: `${tPdf("customer.cowMilk")}: Rs. ${getCowPrice(customer).toFixed(0)}/L | ${tPdf("customer.buffaloMilk")}: Rs. ${getBuffaloPrice(customer).toFixed(0)}/L`,
+        fontSizePt: 10,
+      });
+    }
+    summaryLines.push({
+      text: `${tPdf("detail.totalBill")}: ${formatAmount(totalAmount)}`,
+      fontSizePt: 11,
+    });
+    if (
+      previousBalance > 0 ||
+      previousJama > 0 ||
+      billItems.length > 0 ||
+      currentMonthOpeningBalance > 0
+    ) {
+      if (previousBalance > 0) {
+        summaryLines.push({
+          text: `  - ${tPdf("billing.previousBalance")}: ${formatAmount(previousBalance)}`,
+          fontSizePt: 10,
+        });
+      }
+      if (previousJama > 0) {
+        summaryLines.push({
+          text: `  - ${tPdf("detail.jamaCarried")}: -${formatAmount(previousJama)}`,
+          fontSizePt: 10,
+        });
+      }
+      summaryLines.push({ text: `  - Milk: ${formatAmount(milkAmount)}`, fontSizePt: 10 });
+      if (billItems.length > 0) {
+        summaryLines.push({
+          text: `  - Additional Items: ${formatAmount(billItemsTotal)}`,
+          fontSizePt: 10,
+        });
+      }
+      if (currentMonthOpeningBalance > 0) {
+        summaryLines.push({
+          text: `  - ${tPdf("customer.openingBalanceLabel")}: ${formatAmount(currentMonthOpeningBalance)}`,
+          fontSizePt: 10,
+        });
+      }
+    }
+    summaryLines.push({
+      text: `${tPdf("detail.totalPaid")}: ${formatAmount(totalPaid)}`,
+      fontSizePt: 11,
+    });
+    if (jamaAmount > 0) {
+      summaryLines.push({
+        text: `${tPdf("detail.jama")}: ${formatAmount(jamaAmount)}`,
+        bold: true,
+        fontSizePt: 11,
+      });
+    } else {
+      summaryLines.push({
+        text: `${tPdf("detail.remaining")}: ${formatAmount(remainingAmount)}`,
+        bold: true,
+        fontSizePt: 11,
+      });
+    }
+    await addGuImageBlock(summaryLines, true);
+    yPos += 4;
+  } else {
+    await addLabelLine(`${lbl("customer.name")}: ${customer.name}`, 14, true);
+    if (customer.phone) {
+      await addLabelLine(`${lbl("customer.phone")}: ${customer.phone}`, 12);
+    }
+    if (customer.address) {
+      await addLabelLine(`${lbl("customer.address")}: ${customer.address}`, 12);
+    }
+    await addLabelLine(monthLabel, 12, true);
+
+    addLine(margin, yPos, pageWidth - margin, yPos);
+    yPos += 8;
+
+    await addLabelLine(lbl("billing.monthlySummary"), 14, true);
     await addLabelLine(
-      `${lbl("customer.cowMilk")}: Rs. ${getCowPrice(customer).toFixed(0)}/L | ${lbl("customer.buffaloMilk")}: Rs. ${getBuffaloPrice(customer).toFixed(0)}/L`,
-      10
+      `${lbl("billing.totalLiters")}: ${totalLiters.toFixed(1)} ${lbl("entry.liters")}`,
+      11
     );
-  }
-  await addLabelLine(`${lbl("detail.totalBill")}: ${formatAmount(totalAmount)}`, 11);
-  if (
-    previousBalance > 0 ||
-    previousJama > 0 ||
-    billItems.length > 0 ||
-    currentMonthOpeningBalance > 0
-  ) {
-    if (previousBalance > 0) {
-      await addLabelLine(`  - ${lbl("billing.previousBalance")}: ${formatAmount(previousBalance)}`, 10);
-    }
-    if (previousJama > 0) {
-      await addLabelLine(`  - ${lbl("detail.jamaCarried")}: -${formatAmount(previousJama)}`, 10);
-    }
-    await addLabelLine(`  - Milk: ${formatAmount(milkAmount)}`, 10);
-    if (billItems.length > 0) {
-      await addLabelLine(`  - Additional Items: ${formatAmount(billItemsTotal)}`, 10);
-    }
-    if (currentMonthOpeningBalance > 0) {
+    if (isDualMilkCustomer(customer)) {
       await addLabelLine(
-        `  - ${lbl("customer.openingBalanceLabel")}: ${formatAmount(currentMonthOpeningBalance)}`,
+        `${lbl("customer.cowMilk")}: Rs. ${getCowPrice(customer).toFixed(0)}/L | ${lbl("customer.buffaloMilk")}: Rs. ${getBuffaloPrice(customer).toFixed(0)}/L`,
         10
       );
     }
+    await addLabelLine(`${lbl("detail.totalBill")}: ${formatAmount(totalAmount)}`, 11);
+    if (
+      previousBalance > 0 ||
+      previousJama > 0 ||
+      billItems.length > 0 ||
+      currentMonthOpeningBalance > 0
+    ) {
+      if (previousBalance > 0) {
+        await addLabelLine(`  - ${lbl("billing.previousBalance")}: ${formatAmount(previousBalance)}`, 10);
+      }
+      if (previousJama > 0) {
+        await addLabelLine(`  - ${lbl("detail.jamaCarried")}: -${formatAmount(previousJama)}`, 10);
+      }
+      await addLabelLine(`  - Milk: ${formatAmount(milkAmount)}`, 10);
+      if (billItems.length > 0) {
+        await addLabelLine(`  - Additional Items: ${formatAmount(billItemsTotal)}`, 10);
+      }
+      if (currentMonthOpeningBalance > 0) {
+        await addLabelLine(
+          `  - ${lbl("customer.openingBalanceLabel")}: ${formatAmount(currentMonthOpeningBalance)}`,
+          10
+        );
+      }
+    }
+    await addLabelLine(`${lbl("detail.totalPaid")}: ${formatAmount(totalPaid)}`, 11);
+    if (jamaAmount > 0) {
+      await addLabelLine(`${lbl("detail.jama")}: ${formatAmount(jamaAmount)}`, 11, true);
+    } else {
+      await addLabelLine(`${lbl("detail.remaining")}: ${formatAmount(remainingAmount)}`, 11, true);
+    }
+    yPos += 4;
   }
-  await addLabelLine(`${lbl("detail.totalPaid")}: ${formatAmount(totalPaid)}`, 11);
-  if (jamaAmount > 0) {
-    await addLabelLine(`${lbl("detail.jama")}: ${formatAmount(jamaAmount)}`, 11, true);
-  } else {
-    await addLabelLine(`${lbl("detail.remaining")}: ${formatAmount(remainingAmount)}`, 11, true);
-  }
-  yPos += 4;
 
   addLine(margin, yPos, pageWidth - margin, yPos);
   yPos += 8;
@@ -339,7 +456,7 @@ export const generateCustomerBillPDF = async (
 
   if (entries.length > 0 || dualMilk) {
     if (useGu) {
-      await addGuImageBlock([{ text: tPdf("detail.monthlyRecord"), bold: true, fontSizePt: 14 }]);
+      await addGuImageBlock([{ text: tPdf("detail.monthlyRecord"), bold: true, fontSizePt: 14 }], true);
     } else {
       addText(tHelv("detail.monthlyRecord"), margin, yPos, 14, "bold");
       yPos += 7;
@@ -358,16 +475,24 @@ export const generateCustomerBillPDF = async (
         tPdf("billing.amount"),
       ];
       if (useGu) {
-        await addGuImageBlock(headers.map((h) => ({ text: h, bold: true, fontSizePt: HEADER_FONT })));
+        const drew = await addGuTableHeaderRow(headers, colWidths);
+        if (!drew) {
+          const helvHeaders = [
+            tHelv("detail.day"),
+            tHelv("customer.cowMilk") + " AM",
+            tHelv("customer.cowMilk") + " PM",
+            tHelv("customer.buffaloMilk") + " AM",
+            tHelv("customer.buffaloMilk") + " PM",
+            tHelv("entry.total"),
+            tHelv("billing.amount"),
+          ];
+          drawTableHeadersHelv(helvHeaders, colWidths);
+        } else {
+          addLine(margin, yPos, pageWidth - margin, yPos);
+          yPos += 4;
+        }
       } else {
-        let xPos = margin;
-        headers.forEach((header, index) => {
-          addText(header, xPos, yPos, HEADER_FONT, "bold");
-          xPos += colWidths[index];
-        });
-        yPos += 5;
-        addLine(margin, yPos, pageWidth - margin, yPos);
-        yPos += 4;
+        drawTableHeadersHelv(headers, colWidths);
       }
 
       let sumCowM = 0;
@@ -450,16 +575,23 @@ export const generateCustomerBillPDF = async (
         tPdf("billing.amount"),
       ];
       if (useGu) {
-        await addGuImageBlock(headers.map((h) => ({ text: h, bold: true, fontSizePt: HEADER_FONT })));
+        const drew = await addGuTableHeaderRow(headers, colWidths);
+        if (!drew) {
+          const helvHeaders = [
+            tHelv("billing.srNo"),
+            tHelv("detail.day"),
+            tHelv("entry.morning"),
+            tHelv("entry.evening"),
+            tHelv("entry.total"),
+            tHelv("billing.amount"),
+          ];
+          drawTableHeadersHelv(helvHeaders, colWidths);
+        } else {
+          addLine(margin, yPos, pageWidth - margin, yPos);
+          yPos += 5;
+        }
       } else {
-        let xPos = margin;
-        headers.forEach((header, index) => {
-          addText(header, xPos, yPos, HEADER_FONT, "bold");
-          xPos += colWidths[index];
-        });
-        yPos += 6;
-        addLine(margin, yPos, pageWidth - margin, yPos);
-        yPos += 5;
+        drawTableHeadersHelv(headers, colWidths);
       }
 
       for (let i = 0; i < daysInMonth; i++) {
