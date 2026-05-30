@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
 import { User } from './storage';
 import { Customer, DailyEntry, Payment, IncomeExpense, DairyPurchase } from '@/types/milk';
+import { monthDateRange } from '@/lib/dayUtils';
 
 // Helper to get current user ID from localStorage (fallback)
 // For email users, mobile is email prefix (e.g., "maldhari.in" from "maldhari.in@gmail.com")
@@ -35,15 +36,6 @@ const isSupabaseConfigured = (): boolean => {
 
 /** PostgREST returns max 1000 rows per request — paginate to load all. */
 const PAGE_SIZE = 1000;
-
-const monthDateRange = (year: number, month: number): { start: string; end: string } => {
-  const m = String(month + 1).padStart(2, "0");
-  const lastDay = new Date(year, month + 1, 0).getDate();
-  return {
-    start: `${year}-${m}-01`,
-    end: `${year}-${m}-${String(lastDay).padStart(2, "0")}`,
-  };
-};
 
 const mapCustomerRow = (c: Record<string, unknown>): Customer => ({
   id: c.id as string,
@@ -1209,8 +1201,7 @@ export const supabaseBillItemService = {
     if (!userId) return [];
 
     try {
-      const monthStart = new Date(year, month, 1).toISOString().split('T')[0];
-      const monthEnd = new Date(year, month + 1, 0).toISOString().split('T')[0];
+      const { start: monthStart, end: monthEnd } = monthDateRange(year, month);
 
       const { data, error } = await supabase
         .from('bill_items')

@@ -1,6 +1,8 @@
 import { useState, useEffect } from "react";
 import { useParams } from "react-router-dom";
-import { format, subMonths, addMonths, startOfMonth, endOfMonth } from "date-fns";
+import { format, subMonths, addMonths } from "date-fns";
+import { dateBelongsToMonth, monthDateRange, parseDateLocal } from "@/lib/dayUtils";
+import { computeMonthMilkAmount } from "@/lib/dualMilkUtils";
 import { supabase } from "@/lib/supabase";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -106,9 +108,9 @@ const PublicBill = () => {
         scheduled_price_from: (customerData as any).scheduled_price_from ?? undefined,
       });
 
-      // Fetch entries for current month
-      const monthStart = startOfMonth(currentDate).toISOString().split("T")[0];
-      const monthEnd = endOfMonth(currentDate).toISOString().split("T")[0];
+      const year = currentDate.getFullYear();
+      const month = currentDate.getMonth();
+      const { start: monthStart, end: monthEnd } = monthDateRange(year, month);
 
       const { data: entriesData, error: entriesError } = await supabase
         .from("daily_entries")
@@ -119,7 +121,9 @@ const PublicBill = () => {
         .order("date", { ascending: true });
 
       if (!entriesError && entriesData) {
-        setEntries(entriesData);
+        setEntries(
+          entriesData.filter((e) => dateBelongsToMonth(e.date, year, month))
+        );
       }
 
       // Fetch all payments (for calculating total paid)
@@ -143,7 +147,9 @@ const PublicBill = () => {
         .order("date", { ascending: true });
 
       if (!billItemsError && billItemsData) {
-        setBillItems(billItemsData);
+        setBillItems(
+          billItemsData.filter((item) => dateBelongsToMonth(item.date, year, month))
+        );
       }
 
       setLoading(false);
@@ -162,22 +168,27 @@ const PublicBill = () => {
     setCurrentDate((prev) => addMonths(prev, 1));
   };
 
-  // Calculate totals
-  const totalLiters = entries.reduce((sum, e) => sum + e.total_ltr, 0);
+  const viewYear = currentDate.getFullYear();
+  const viewMonth = currentDate.getMonth();
   const milkCustomer = customer ? toMilkCustomer(customer) : null;
+
+  const entriesForAmount = entries.map((e) => ({
+    id: e.id,
+    customerId: customer?.id ?? "",
+    date: e.date,
+    morningLtr: e.morning_ltr,
+    eveningLtr: e.evening_ltr,
+    totalLtr: e.total_ltr,
+    createdAt: "",
+  }));
+
+  const totalLiters = entries.reduce((sum, e) => sum + e.total_ltr, 0);
   const milkAmount =
-    milkCustomer && customer
-      ? totalLiters *
-        getCustomerPriceForMonth(
-          milkCustomer,
-          currentDate.getFullYear(),
-          currentDate.getMonth()
-        )
+    milkCustomer && entriesForAmount.length > 0
+      ? computeMonthMilkAmount(entriesForAmount, milkCustomer, viewYear, viewMonth)
       : 0;
   const billItemsTotal = billItems.reduce((sum, item) => sum + (parseFloat(item.total_amount.toString()) || 0), 0);
   const totalAmount = milkAmount + billItemsTotal;
-  const totalPaid = payments.reduce((sum, p) => sum + p.amount, 0);
-  const remainingAmount = Math.max(0, totalAmount - totalPaid);
 
   if (loading) {
     return (
@@ -208,14 +219,11 @@ const PublicBill = () => {
   }
 
   const monthName = format(currentDate, "MMMM yyyy");
-  const monthPayments = payments.filter((p) => {
-    const paymentDate = new Date(p.date);
-    return (
-      paymentDate.getFullYear() === currentDate.getFullYear() &&
-      paymentDate.getMonth() === currentDate.getMonth()
-    );
-  });
+  const monthPayments = payments.filter((p) =>
+    dateBelongsToMonth(p.date, viewYear, viewMonth)
+  );
   const monthPaid = monthPayments.reduce((sum, p) => sum + p.amount, 0);
+  const remainingAmount = Math.max(0, totalAmount - monthPaid);
 
   return (
     <div className="min-h-screen bg-background">
@@ -351,7 +359,7 @@ const PublicBill = () => {
                   </thead>
                   <tbody>
                     {entries.map((entry) => {
-                      const entryDate = new Date(entry.date);
+                      const entryDate = parseDateLocal(entry.date);
                       const amount =
                         entry.total_ltr *
                         getCustomerPriceForDate(toMilkCustomer(customer), entry.date);
@@ -414,7 +422,7 @@ const PublicBill = () => {
                   </thead>
                   <tbody>
                     {billItems.map((item) => {
-                      const itemDate = new Date(item.date);
+                      const itemDate = parseDateLocal(item.date);
                       return (
                         <tr key={item.id} className="border-b hover:bg-accent/50">
                           <td className="p-2 sm:p-3">
@@ -462,7 +470,7 @@ const PublicBill = () => {
             <CardContent className="p-2 sm:p-6">
               <div className="space-y-2">
                 {monthPayments.map((payment) => {
-                  const paymentDate = new Date(payment.date);
+                  const paymentDate = parseDateLocal(payment.date);
                   return (
                     <div
                       key={payment.id}

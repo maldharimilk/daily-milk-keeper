@@ -64,3 +64,23 @@ export const translateMonthName = (monthName: string, language: Language, full: 
 
   return monthName;
 };
+
+/** yyyy-MM-dd bounds for a calendar month (local, not UTC — avoids May 31 in June for IST). */
+export const monthDateRange = (year: number, month: number): { start: string; end: string } => {
+  const m = String(month + 1).padStart(2, "0");
+  const lastDay = new Date(year, month + 1, 0).getDate();
+  return {
+    start: `${year}-${m}-01`,
+    end: `${year}-${m}-${String(lastDay).padStart(2, "0")}`,
+  };
+};
+
+export const normalizeDateStr = (date: string): string => String(date).slice(0, 10);
+
+export const parseDateLocal = (date: string): Date =>
+  new Date(normalizeDateStr(date) + "T12:00:00");
+
+export const dateBelongsToMonth = (date: string, year: number, month: number): boolean => {
+  const d = parseDateLocal(date);
+  return d.getFullYear() === year && d.getMonth() === month;
+};
