@@ -13,7 +13,16 @@ interface AuthContextType {
   isAuthenticated: boolean;
   hasActiveSubscription: boolean;
   isAdmin: boolean;
-  login: (mobile: string, name?: string, language?: "en" | "gu", email?: string) => Promise<void>;
+  login: (
+    mobile: string,
+    name?: string,
+    language?: "en" | "gu",
+    email?: string,
+    subscriptionFromServer?: Pick<
+      User,
+      "subscriptionStatus" | "subscriptionPlan" | "subscriptionExpiry" | "subscriptionStartDate"
+    >
+  ) => Promise<void>;
   logout: () => Promise<void>;
   refreshAuth?: () => Promise<void>;
 }
@@ -305,7 +314,16 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     };
   }, []);
 
-  const login = async (mobile: string, name?: string, language?: "en" | "gu", email?: string) => {
+  const login = async (
+    mobile: string,
+    name?: string,
+    language?: "en" | "gu",
+    email?: string,
+    subscriptionFromServer?: Pick<
+      User,
+      "subscriptionStatus" | "subscriptionPlan" | "subscriptionExpiry" | "subscriptionStartDate"
+    >
+  ) => {
     // CRITICAL: Check if different user is logging in - clear old user's data
     const currentUser = getUser();
     if (currentUser && currentUser.mobile !== mobile) {
@@ -330,10 +348,18 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       name: name || (sameAccount ? previousUser?.name : "") || "",
       registeredAt: sameAccount ? previousUser?.registeredAt || new Date().toISOString() : new Date().toISOString(),
       language: language || (sameAccount ? previousUser?.language : undefined) || "en",
-      subscriptionStatus: sameAccount ? previousUser?.subscriptionStatus || "inactive" : "inactive",
-      subscriptionPlan: sameAccount ? previousUser?.subscriptionPlan : undefined,
-      subscriptionExpiry: sameAccount ? previousUser?.subscriptionExpiry : undefined,
-      subscriptionStartDate: sameAccount ? previousUser?.subscriptionStartDate : undefined,
+      subscriptionStatus:
+        subscriptionFromServer?.subscriptionStatus ??
+        (sameAccount ? previousUser?.subscriptionStatus || "inactive" : "inactive"),
+      subscriptionPlan:
+        subscriptionFromServer?.subscriptionPlan ??
+        (sameAccount ? previousUser?.subscriptionPlan : undefined),
+      subscriptionExpiry:
+        subscriptionFromServer?.subscriptionExpiry ??
+        (sameAccount ? previousUser?.subscriptionExpiry : undefined),
+      subscriptionStartDate:
+        subscriptionFromServer?.subscriptionStartDate ??
+        (sameAccount ? previousUser?.subscriptionStartDate : undefined),
       authProvider: sameAccount ? previousUser?.authProvider : undefined,
       businessName: sameAccount ? previousUser?.businessName : undefined,
       upiId: sameAccount ? previousUser?.upiId : undefined,

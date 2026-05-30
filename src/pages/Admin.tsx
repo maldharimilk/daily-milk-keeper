@@ -376,21 +376,26 @@ const Admin = () => {
         expiryDate.setFullYear(expiryDate.getFullYear() + 1);
       }
 
-      // Update user subscription status in users table with correct expiry
+      const subscriptionPatch = {
+        subscription_status: 'active' as const,
+        subscription_plan: payment.plan,
+        subscription_expiry: expiryDate.toISOString(),
+        subscription_start_date: startDate.toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+
+      const normalizeMobile = (raw: string) => {
+        const digits = String(raw || "").replace(/\D/g, "");
+        return digits.length >= 10 ? digits.slice(-10) : digits;
+      };
+
+      // Update user subscription in users table (payment verified ≠ access until this succeeds)
       let userUpdated = false;
-      let userUpdateError = null;
-      
+
       if (payment.user_email) {
-        // Update by email (for email users) - primary method
         const { data: emailUpdateData, error: emailError } = await supabase
           .from('users')
-          .update({
-            subscription_status: 'active',
-            subscription_plan: payment.plan,
-            subscription_expiry: expiryDate.toISOString(),
-            subscription_start_date: startDate.toISOString(),
-            updated_at: new Date().toISOString(),
-          })
+          .update(subscriptionPatch)
           .eq('email', payment.user_email)
           .select();
 
@@ -398,57 +403,44 @@ const Admin = () => {
           userUpdated = true;
           console.log('✅ User subscription updated by email:', payment.user_email);
         } else if (emailError) {
-          userUpdateError = emailError;
           console.error('❌ Error updating user by email:', emailError);
         } else {
           console.warn('⚠️ No user found with email:', payment.user_email);
         }
       }
-      
-      // If email update failed or no email, try by mobile/user_id
-      if (!userUpdated && (userUpdateError || !payment.user_email)) {
+
+      // Always try mobile if email did not match (fixes PIN users with wrong/empty email on payment)
+      if (!userUpdated && payment.user_id) {
+        const mobile = normalizeMobile(payment.user_id);
         const { data: mobileUpdateData, error: mobileError } = await supabase
           .from('users')
-          .update({
-            subscription_status: 'active',
-            subscription_plan: payment.plan,
-            subscription_expiry: expiryDate.toISOString(),
-            subscription_start_date: startDate.toISOString(),
-            updated_at: new Date().toISOString(),
-          })
-          .eq('mobile', payment.user_id)
+          .update(subscriptionPatch)
+          .eq('mobile', mobile)
           .select();
 
         if (!mobileError && mobileUpdateData && mobileUpdateData.length > 0) {
           userUpdated = true;
-          console.log('✅ User subscription updated by mobile:', payment.user_id);
+          console.log('✅ User subscription updated by mobile:', mobile);
         } else if (mobileError) {
           console.error('❌ Error updating user by mobile:', mobileError);
           throw new Error(`Failed to update user subscription status: ${mobileError.message}`);
         } else {
-          console.warn('⚠️ No user found with mobile/user_id:', payment.user_id);
-          // Don't throw error - payment is verified, user might need to be created
-          toast({
-            title: "Payment Approved",
-            description: `Payment verified. Note: User ${payment.user_email || payment.user_id} may need to refresh their browser to see the subscription.`,
-            variant: "default",
-          });
+          console.warn('⚠️ No user found with mobile:', mobile, '(raw user_id:', payment.user_id, ')');
         }
       }
 
       if (!userUpdated) {
-        console.warn('⚠️ Could not update user subscription - user may not exist in users table');
+        toast({
+          title: "Payment verified — account not updated",
+          description: `Could not find user ${payment.user_email || payment.user_id} in Supabase. Fix mobile in users table, then set subscription_status to active manually.`,
+          variant: "destructive",
+        });
+      } else {
         toast({
           title: "Payment Approved",
-          description: `Payment verified. User ${payment.user_email || payment.user_id} should refresh their browser to see the subscription.`,
-          variant: "default",
+          description: `Subscription active until ${format(expiryDate, "dd MMM yyyy")}. Tell user: Log out → Log in again (or tap Refresh on subscription page).`,
         });
       }
-
-      toast({
-        title: "Payment Approved",
-        description: `Subscription activated for ${payment.user_email || payment.user_id}`,
-      });
 
       setApproveDialog({ open: false, payment: null });
       await loadData(); // Reload data

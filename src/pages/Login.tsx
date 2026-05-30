@@ -399,9 +399,14 @@ const Login = () => {
 
       await saveUserAsync(localUser);
       
-      // Login the user with the selected language
+      // Login the user with the selected language (pass server subscription — do not keep stale "expired" from phone)
       setIsEnteringApp(true);
-      await authLogin(userData.mobile, userData.name, selectedLanguage);
+      await authLogin(userData.mobile, userData.name, selectedLanguage, undefined, {
+        subscriptionStatus: localUser.subscriptionStatus,
+        subscriptionPlan: localUser.subscriptionPlan,
+        subscriptionExpiry: localUser.subscriptionExpiry,
+        subscriptionStartDate: localUser.subscriptionStartDate,
+      });
       
       // Trigger language update event immediately
       window.dispatchEvent(new Event('user-logged-in'));
