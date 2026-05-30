@@ -42,10 +42,10 @@ export const renderGujaratiTextLines = async (
       "left:-10000px",
       "top:0",
       `width:${widthMm}mm`,
-      "padding:2mm 1mm",
+      "padding:3mm 2mm",
       'font-family:"Noto Sans Gujarati",sans-serif',
-      "font-size:10pt",
-      "line-height:1.45",
+      "font-size:11pt",
+      "line-height:1.5",
       "color:#000",
       "background:#fff",
       "box-sizing:border-box",
@@ -61,7 +61,7 @@ export const renderGujaratiTextLines = async (
     });
 
     document.body.appendChild(container);
-    const canvas = await html2canvas(container, { scale: 2, backgroundColor: "#ffffff" });
+    const canvas = await html2canvas(container, { scale: 2.5, backgroundColor: "#ffffff" });
     document.body.removeChild(container);
 
     return {
