@@ -147,6 +147,112 @@ export const renderGujaratiTableHeaderRow = async (
   }
 };
 
+export type GujaratiSummaryRow = {
+  left: string;
+  right: string;
+  bold?: boolean;
+  section?: boolean;
+};
+
+/** Bordered two-column summary block (payment history, totals) in Gujarati. */
+export const renderGujaratiSummaryTable = async (
+  rows: GujaratiSummaryRow[],
+  widthMm = 180
+): Promise<{ dataUrl: string; widthPx: number; heightPx: number } | null> => {
+  if (typeof document === "undefined" || rows.length === 0) return null;
+
+  try {
+    await ensureGujaratiFont();
+    const html2canvas = (await import("html2canvas")).default;
+
+    const container = document.createElement("div");
+    container.style.cssText = [
+      "position:fixed",
+      "left:-10000px",
+      "top:0",
+      `width:${widthMm}mm`,
+      "padding:0",
+      'font-family:"Noto Sans Gujarati",sans-serif',
+      "font-size:9pt",
+      "color:#000",
+      "background:#fff",
+      "box-sizing:border-box",
+    ].join(";");
+
+    const table = document.createElement("table");
+    table.style.cssText = "width:100%;border-collapse:collapse;table-layout:fixed;";
+
+    rows.forEach((row) => {
+      const tr = document.createElement("tr");
+      const left = document.createElement("td");
+      const right = document.createElement("td");
+      const border = "1px solid #000";
+      const bg = row.section ? "#f0f0f0" : "#fff";
+      const weight = row.bold || row.section ? "600" : "400";
+      left.style.cssText = `border:${border};padding:3px 4px;width:58%;font-weight:${weight};background:${bg};`;
+      right.style.cssText = `border:${border};padding:3px 4px;width:42%;text-align:right;font-weight:${weight};background:${bg};`;
+      left.textContent = row.left;
+      right.textContent = row.right;
+      tr.appendChild(left);
+      tr.appendChild(right);
+      table.appendChild(tr);
+    });
+
+    container.appendChild(table);
+    document.body.appendChild(container);
+    const canvas = await html2canvas(container, { scale: 2.5, backgroundColor: "#ffffff" });
+    document.body.removeChild(container);
+
+    return {
+      dataUrl: canvas.toDataURL("image/png"),
+      widthPx: canvas.width,
+      heightPx: canvas.height,
+    };
+  } catch (error) {
+    console.warn("Could not render Gujarati summary table:", error);
+    return null;
+  }
+};
+
+/** Centered single line for header bar (white on gray). */
+export const renderGujaratiBarLine = async (
+  text: string,
+  widthMm = 180,
+  fontSizePt = 9
+): Promise<{ dataUrl: string; widthPx: number; heightPx: number } | null> => {
+  if (typeof document === "undefined") return null;
+  try {
+    await ensureGujaratiFont();
+    const html2canvas = (await import("html2canvas")).default;
+    const container = document.createElement("div");
+    container.style.cssText = [
+      "position:fixed",
+      "left:-10000px",
+      "top:0",
+      `width:${widthMm}mm`,
+      "padding:2px 4px",
+      "background:#464646",
+      'font-family:"Noto Sans Gujarati",sans-serif',
+      `font-size:${fontSizePt}pt`,
+      "font-weight:600",
+      "color:#fff",
+      "text-align:center",
+      "box-sizing:border-box",
+    ].join(";");
+    container.textContent = text;
+    document.body.appendChild(container);
+    const canvas = await html2canvas(container, { scale: 2.5, backgroundColor: "#464646" });
+    document.body.removeChild(container);
+    return {
+      dataUrl: canvas.toDataURL("image/png"),
+      widthPx: canvas.width,
+      heightPx: canvas.height,
+    };
+  } catch {
+    return null;
+  }
+};
+
 export const renderGujaratiInstructionsImage = async (
   title: string,
   lines: string[]

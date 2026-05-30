@@ -29,6 +29,10 @@ export type SplitTableLayoutParams = {
   labels: BillPdfLabels;
   fontSize?: number;
   splitAtDay?: number;
+  /** When true, table body only (Gujarati header row drawn as image above). */
+  skipHeaderRow?: boolean;
+  /** Top of full table box when header is a separate image above startY. */
+  tableTopY?: number;
 };
 
 export type SummaryTableParams = {
@@ -110,31 +114,37 @@ export const drawSplitMonthTable = (params: SplitTableLayoutParams): number => {
   const rowH = 5.2;
   const headerH = 6;
   const rows = splitAt;
-  const tableH = headerH + rows * rowH;
+  const skipHeader = params.skipHeaderRow ?? false;
+  const bodyH = rows * rowH;
+  const tableH = (skipHeader ? 0 : headerH) + bodyH;
+  const boxTopY = skipHeader && params.tableTopY != null ? params.tableTopY : startY;
+  const boxH = skipHeader && params.tableTopY != null ? startY - boxTopY + bodyH : tableH;
 
   let y = startY;
   doc.setDrawColor(0, 0, 0);
   doc.setLineWidth(0.2);
-  doc.rect(margin, y, tableW, tableH);
-  doc.line(margin + halfW, y, margin + halfW, y + tableH);
+  doc.rect(margin, boxTopY, tableW, boxH);
+  doc.line(margin + halfW, boxTopY, margin + halfW, boxTopY + boxH);
 
-  const drawHalfHeader = (x0: number) => {
-    drawCell(doc, x0, y, colDate, headerH, labels.date, fontSize, { bold: true });
-    drawCell(doc, x0 + colDate, y, colMorn, headerH, labels.morning, fontSize, { bold: true });
-    drawCell(doc, x0 + colDate + colMorn, y, colEve, headerH, labels.evening, fontSize, {
-      bold: true,
-    });
-  };
+  if (!skipHeader) {
+    const drawHalfHeader = (x0: number) => {
+      drawCell(doc, x0, y, colDate, headerH, labels.date, fontSize, { bold: true });
+      drawCell(doc, x0 + colDate, y, colMorn, headerH, labels.morning, fontSize, { bold: true });
+      drawCell(doc, x0 + colDate + colMorn, y, colEve, headerH, labels.evening, fontSize, {
+        bold: true,
+      });
+    };
+    drawHalfHeader(margin);
+    drawHalfHeader(margin + halfW);
+    y += headerH;
+  }
 
-  drawHalfHeader(margin);
-  drawHalfHeader(margin + halfW);
-  y += headerH;
-
-  const tableBottom = startY + tableH;
+  const tableBottom = boxTopY + boxH;
+  const colLineStart = skipHeader ? startY : boxTopY;
   [margin, margin + halfW].forEach((x0) => {
-    doc.line(x0 + colDate, startY, x0 + colDate, tableBottom);
-    doc.line(x0 + colDate + colMorn, startY, x0 + colDate + colMorn, tableBottom);
-    doc.line(x0 + colDate + colMorn + colEve, startY, x0 + colDate + colMorn + colEve, tableBottom);
+    doc.line(x0 + colDate, colLineStart, x0 + colDate, tableBottom);
+    doc.line(x0 + colDate + colMorn, colLineStart, x0 + colDate + colMorn, tableBottom);
+    doc.line(x0 + colDate + colMorn + colEve, colLineStart, x0 + colDate + colMorn + colEve, tableBottom);
   });
 
   for (let row = 0; row < rows; row++) {
@@ -147,9 +157,10 @@ export const drawSplitMonthTable = (params: SplitTableLayoutParams): number => {
       const raw = dayNum <= daysInMonth ? entryByDate.get(dateStr) : undefined;
       const morning = raw?.morningLtr ?? 0;
       const evening = raw?.eveningLtr ?? 0;
-      const dayLabel = String(dayNum).padStart(2, "0");
+      const dayLabel =
+        dayNum <= daysInMonth ? String(dayNum).padStart(2, "0") : "";
 
-      drawCell(doc, x0, y, colDate, rowH, dayLabel, fontSize);
+      drawCell(doc, x0, y, colDate, rowH, dayLabel || "-", fontSize);
       drawCell(doc, x0 + colDate, y, colMorn, rowH, dayNum <= daysInMonth ? fmtCell(morning) : "-", fontSize);
       drawCell(
         doc,
@@ -171,7 +182,7 @@ export const drawSplitMonthTable = (params: SplitTableLayoutParams): number => {
     y += rowH;
   }
 
-  return startY + tableH + 2;
+  return boxTopY + boxH + 2;
 };
 
 const drawFullWidthRow = (
@@ -288,7 +299,7 @@ export const drawBillSummaryTable = (params: SummaryTableParams): number => {
     }
   }
 
-  const balanceLabel = jamaAmount > 0 ? labels.jama : labels.baki;
+  const balanceLabel = jamaAmount > 0 ? labels.jama : labels.baki || labels.jama;
   const balanceVal =
     jamaAmount > 0 ? formatAmountInline(jamaAmount) : formatAmountInline(remainingAmount);
 
@@ -323,6 +334,15 @@ export const drawBillSummaryTable = (params: SummaryTableParams): number => {
 const formatAmountInline = (amount: number) =>
   "Rs. " + amount.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 
+export type BillHeaderLayout = {
+  yPos: number;
+  contentWidth: number;
+  monthBoxY: number;
+  monthBoxH: number;
+  barBoxY: number;
+  barBoxH: number;
+};
+
 /** Boxed header + customer status bar (reference style). */
 export const drawBillHeaderBoxes = (
   doc: jsPDF,
@@ -331,11 +351,14 @@ export const drawBillHeaderBoxes = (
   yPos: number,
   businessName: string,
   monthYearLine: string,
-  customerBar: string
-): number => {
+  customerBar: string,
+  options?: { skipMonthText?: boolean; skipBarText?: boolean }
+): BillHeaderLayout => {
   const w = pageWidth - margin * 2;
   let y = yPos;
   const boxH = 8;
+  const monthBoxH = boxH - 1;
+  const barBoxH = 7;
 
   doc.setDrawColor(0, 0, 0);
   doc.setLineWidth(0.25);
@@ -343,17 +366,44 @@ export const drawBillHeaderBoxes = (
   drawCell(doc, margin, y, w, boxH, businessName, 14, { bold: true, align: "center" });
   y += boxH;
 
-  doc.rect(margin, y, w, boxH - 1);
-  drawCell(doc, margin, y, w, boxH - 1, monthYearLine, 10, { align: "center" });
-  y += boxH - 1;
+  const monthBoxY = y;
+  doc.rect(margin, y, w, monthBoxH);
+  if (!options?.skipMonthText && monthYearLine) {
+    drawCell(doc, margin, y, w, monthBoxH, monthYearLine, 10, { align: "center" });
+  }
+  y += monthBoxH;
 
-  drawCell(doc, margin, y, w, 7, customerBar, 9, {
-    bold: true,
-    align: "center",
-    fill: [70, 70, 70],
-    textColor: [255, 255, 255],
-  });
-  y += 7;
+  const barBoxY = y;
+  if (!options?.skipBarText && customerBar) {
+    drawCell(doc, margin, y, w, barBoxH, customerBar, 9, {
+      bold: true,
+      align: "center",
+      fill: [70, 70, 70],
+      textColor: [255, 255, 255],
+    });
+  } else {
+    doc.setFillColor(70, 70, 70);
+    doc.rect(margin, y, w, barBoxH, "F");
+    doc.setDrawColor(0, 0, 0);
+    doc.rect(margin, y, w, barBoxH);
+  }
+  y += barBoxH;
 
-  return y + 3;
+  return {
+    yPos: y + 3,
+    contentWidth: w,
+    monthBoxY,
+    monthBoxH,
+    barBoxY,
+    barBoxH,
+  };
+};
+
+export const getSplitTableColumnWidths = (pageWidth: number, margin: number) => {
+  const tableW = pageWidth - margin * 2;
+  const halfW = tableW / 2;
+  const colDate = 14;
+  const colMorn = (halfW - colDate) / 2;
+  const colEve = colMorn;
+  return { tableW, halfW, colDate, colMorn, colEve, headerCols: [colDate, colMorn, colEve, colDate, colMorn, colEve] };
 };

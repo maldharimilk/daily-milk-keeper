@@ -20,7 +20,10 @@ import {
   renderGujaratiInstructionsImage,
   renderGujaratiTextLines,
   renderGujaratiTableHeaderRow,
+  renderGujaratiSummaryTable,
+  renderGujaratiBarLine,
   type GujaratiTextLine,
+  type GujaratiSummaryRow,
 } from "./renderGujaratiForPdf";
 import { translateMonthName } from "./dayUtils";
 import { normalizeEntryDateStr } from "./storage";
@@ -28,6 +31,7 @@ import {
   drawBillHeaderBoxes,
   drawBillSummaryTable,
   drawSplitMonthTable,
+  getSplitTableColumnWidths,
   type BillPdfLabels,
 } from "./billPdfTableLayout";
 
@@ -319,45 +323,94 @@ export const generateCustomerBillPDF = async (
   const useSplitTableLayout = !dualMilk;
 
   const billTableLabels: BillPdfLabels = {
-    date: tHelv("detail.day"),
-    morning: tHelv("entry.morning"),
-    evening: tHelv("entry.evening"),
-    totalLiterAndAmount: tHelv("billing.totalLiterAndAmount"),
-    paymentHistory: tHelv("billing.paymentHistory"),
-    prevMonth: tHelv("billing.prevMonth"),
-    currMonth: tHelv("billing.currMonth"),
-    paidAmount: tHelv("billing.paidAmount"),
-    total: tHelv("billing.grandTotal"),
-    baki: tHelv("detail.remaining"),
-    jama: tHelv("detail.jama"),
+    date: lbl("detail.day"),
+    morning: lbl("entry.morning"),
+    evening: lbl("entry.evening"),
+    totalLiterAndAmount: lbl("billing.totalLiterAndAmount"),
+    paymentHistory: lbl("billing.paymentHistory"),
+    prevMonth: lbl("billing.prevMonth"),
+    currMonth: lbl("billing.currMonth"),
+    paidAmount: lbl("billing.paidAmount"),
+    total: lbl("billing.grandTotal"),
+    baki: lbl("billing.totalBaki"),
+    jama: lbl("detail.jama"),
     monthYear: "",
   };
 
   if (useSplitTableLayout) {
-    const monthYearLine = tHelv("billing.monthYearLine")
-      .replace("{month}", monthNameEn)
+    const monthNameDisplay = useGu ? translateMonthName(monthNameEn, "gu") : monthNameEn;
+    const monthYearLine = lbl("billing.monthYearLine")
+      .replace("{month}", monthNameDisplay)
       .replace("{monthNum}", String(month + 1))
       .replace("{year}", String(year));
 
     let customerBar = `${customer.name}`;
     if (jamaAmount > 0) {
-      customerBar += ` - ${tHelv("detail.jama")} ${formatAmount(jamaAmount)}`;
+      customerBar += ` - ${lbl("detail.jama")} ${formatAmount(jamaAmount)}`;
     } else if (remainingAmount > 0) {
-      customerBar += ` - ${tHelv("detail.remaining")} ${formatAmount(remainingAmount)}`;
+      customerBar += ` - ${lbl("detail.remaining")} ${formatAmount(remainingAmount)}`;
     } else {
-      customerBar += " - Paid";
+      customerBar += useGu ? ` - ${lbl("detail.totalPaid")} ✓` : " - Paid";
     }
 
-    yPos = drawBillHeaderBoxes(doc, margin, pageWidth, yPos, businessName, monthYearLine, customerBar);
+    const headerLayout = drawBillHeaderBoxes(
+      doc,
+      margin,
+      pageWidth,
+      yPos,
+      businessName,
+      useGu ? "" : monthYearLine,
+      useGu ? "" : customerBar,
+      { skipMonthText: useGu, skipBarText: useGu }
+    );
+    yPos = headerLayout.yPos;
+
+    const cols = getSplitTableColumnWidths(pageWidth, margin);
+    const tableTopY = yPos;
+    let guTableHeaderPlaced = false;
 
     if (useGu) {
-      await addGuImageBlock(
-        [
-          { text: `${tPdf("customer.name")}: ${customer.name}`, bold: true, fontSizePt: 12 },
-          { text: monthLabel, fontSizePt: 11 },
-        ],
-        true
+      const w = headerLayout.contentWidth;
+      const monthImg = await renderGujaratiTextLines(
+        [{ text: monthYearLine, fontSizePt: 10 }],
+        w,
+        { compact: true }
       );
+      if (monthImg) {
+        doc.addImage(
+          monthImg.dataUrl,
+          "PNG",
+          margin,
+          headerLayout.monthBoxY,
+          w,
+          headerLayout.monthBoxH
+        );
+      }
+      const barImg = await renderGujaratiBarLine(customerBar, w, 9);
+      if (barImg) {
+        doc.addImage(barImg.dataUrl, "PNG", margin, headerLayout.barBoxY, w, headerLayout.barBoxH);
+      }
+
+      const headerCells = [
+        billTableLabels.date,
+        billTableLabels.morning,
+        billTableLabels.evening,
+        billTableLabels.date,
+        billTableLabels.morning,
+        billTableLabels.evening,
+      ];
+      const headerImg = await renderGujaratiTableHeaderRow(
+        headerCells,
+        cols.headerCols,
+        cols.tableW,
+        9
+      );
+      if (headerImg) {
+        const headerHm = (headerImg.heightPx / headerImg.widthPx) * cols.tableW;
+        doc.addImage(headerImg.dataUrl, "PNG", margin, yPos, cols.tableW, headerHm);
+        yPos += headerHm;
+        guTableHeaderPlaced = true;
+      }
     }
 
     yPos = drawSplitMonthTable({
@@ -370,30 +423,91 @@ export const generateCustomerBillPDF = async (
       entryByDate,
       labels: billTableLabels,
       fontSize: 8,
+      skipHeaderRow: useGu && guTableHeaderPlaced,
+      tableTopY: useGu && guTableHeaderPlaced ? tableTopY : undefined,
     });
 
     const price = getCustomerPriceForMonth(customer, year, month);
     const rateLine = `${totalLiters.toFixed(1)}L * Rs.${price.toFixed(0)}/L = ${formatAmount(milkAmount)}`;
 
-    yPos = drawBillSummaryTable({
-      doc,
-      margin,
-      pageWidth,
-      yPos,
-      labels: billTableLabels,
-      customerName: customer.name,
-      totalLiters,
-      totalAmount,
-      milkAmount,
-      rateLine,
-      previousBalance,
-      previousJama,
-      totalPaid,
-      remainingAmount,
-      jamaAmount,
-      monthPayments,
-      fontSize: 9,
-    });
+    if (useGu) {
+      const summaryRows: GujaratiSummaryRow[] = [
+        { left: customer.name, right: rateLine },
+        {
+          left: billTableLabels.totalLiterAndAmount,
+          right: `${totalLiters.toFixed(1)}L / ${formatAmount(totalAmount)}`,
+          bold: true,
+        },
+        { left: billTableLabels.paymentHistory, right: "", section: true },
+      ];
+      if (monthPayments.length === 0) {
+        summaryRows.push({ left: "-", right: formatAmount(0) });
+      } else {
+        for (const p of monthPayments) {
+          summaryRows.push({
+            left: format(p.date, "dd MMM yyyy, h:mm a"),
+            right: formatAmount(p.amount),
+          });
+        }
+      }
+      summaryRows.push({
+        left: `${billTableLabels.prevMonth} ${formatAmount(previousBalance)}`,
+        right: `${billTableLabels.currMonth} ${formatAmount(totalAmount)}`,
+      });
+      const balanceLabel = jamaAmount > 0 ? billTableLabels.jama : billTableLabels.baki;
+      const balanceVal = jamaAmount > 0 ? formatAmount(jamaAmount) : formatAmount(remainingAmount);
+      summaryRows.push({
+        left: `${billTableLabels.paidAmount} ${formatAmount(totalPaid)}`,
+        right: `${balanceLabel} ${balanceVal}`,
+      });
+
+      const summaryImg = await renderGujaratiSummaryTable(summaryRows, cols.tableW);
+      if (summaryImg) {
+        const sh = (summaryImg.heightPx / summaryImg.widthPx) * cols.tableW;
+        doc.addImage(summaryImg.dataUrl, "PNG", margin, yPos, cols.tableW, sh);
+        yPos += sh + 2;
+      } else {
+        yPos = drawBillSummaryTable({
+          doc,
+          margin,
+          pageWidth,
+          yPos,
+          labels: billTableLabels,
+          customerName: customer.name,
+          totalLiters,
+          totalAmount,
+          milkAmount,
+          rateLine,
+          previousBalance,
+          previousJama,
+          totalPaid,
+          remainingAmount,
+          jamaAmount,
+          monthPayments,
+          fontSize: 9,
+        });
+      }
+    } else {
+      yPos = drawBillSummaryTable({
+        doc,
+        margin,
+        pageWidth,
+        yPos,
+        labels: billTableLabels,
+        customerName: customer.name,
+        totalLiters,
+        totalAmount,
+        milkAmount,
+        rateLine,
+        previousBalance,
+        previousJama,
+        totalPaid,
+        remainingAmount,
+        jamaAmount,
+        monthPayments,
+        fontSize: 9,
+      });
+    }
   } else {
     addText(businessName, pageWidth / 2, yPos, 20, "bold", "center");
     yPos += 10;
