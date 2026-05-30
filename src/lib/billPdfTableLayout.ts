@@ -33,6 +33,8 @@ export type SplitTableLayoutParams = {
   skipHeaderRow?: boolean;
   /** Top of full table box when header is a separate image above startY. */
   tableTopY?: number;
+  /** Gujarati header image height when skipHeaderRow (default 8mm). */
+  headerRowMm?: number;
 };
 
 export type SummaryTableParams = {
@@ -117,14 +119,23 @@ export const drawSplitMonthTable = (params: SplitTableLayoutParams): number => {
   const skipHeader = params.skipHeaderRow ?? false;
   const bodyH = rows * rowH;
   const tableH = (skipHeader ? 0 : headerH) + bodyH;
+  const headerRowMm = params.headerRowMm ?? 0;
   const boxTopY = skipHeader && params.tableTopY != null ? params.tableTopY : startY;
-  const boxH = skipHeader && params.tableTopY != null ? startY - boxTopY + bodyH : tableH;
+  const headerBand =
+    skipHeader && params.tableTopY != null
+      ? Math.max(startY - boxTopY, headerRowMm)
+      : 0;
+  const boxH =
+    skipHeader && params.tableTopY != null ? headerBand + bodyH : tableH;
 
   let y = startY;
   doc.setDrawColor(0, 0, 0);
   doc.setLineWidth(0.2);
   doc.rect(margin, boxTopY, tableW, boxH);
   doc.line(margin + halfW, boxTopY, margin + halfW, boxTopY + boxH);
+  if (skipHeader && headerBand > 0) {
+    doc.line(margin, boxTopY + headerBand, margin + tableW, boxTopY + headerBand);
+  }
 
   if (!skipHeader) {
     const drawHalfHeader = (x0: number) => {
@@ -140,7 +151,7 @@ export const drawSplitMonthTable = (params: SplitTableLayoutParams): number => {
   }
 
   const tableBottom = boxTopY + boxH;
-  const colLineStart = skipHeader ? startY : boxTopY;
+  const colLineStart = skipHeader ? boxTopY + headerBand : boxTopY;
   [margin, margin + halfW].forEach((x0) => {
     doc.line(x0 + colDate, colLineStart, x0 + colDate, tableBottom);
     doc.line(x0 + colDate + colMorn, colLineStart, x0 + colDate + colMorn, tableBottom);

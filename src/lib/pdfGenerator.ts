@@ -20,6 +20,7 @@ import {
   renderGujaratiInstructionsImage,
   renderGujaratiTextLines,
   renderGujaratiTableHeaderRow,
+  GUJARATI_TABLE_HEADER_MM,
   renderGujaratiSummaryTable,
   renderGujaratiBarLine,
   type GujaratiTextLine,
@@ -406,9 +407,15 @@ export const generateCustomerBillPDF = async (
         9
       );
       if (headerImg) {
-        const headerHm = (headerImg.heightPx / headerImg.widthPx) * cols.tableW;
-        doc.addImage(headerImg.dataUrl, "PNG", margin, yPos, cols.tableW, headerHm);
-        yPos += headerHm;
+        doc.addImage(
+          headerImg.dataUrl,
+          "PNG",
+          margin,
+          tableTopY,
+          cols.tableW,
+          GUJARATI_TABLE_HEADER_MM
+        );
+        yPos = tableTopY + GUJARATI_TABLE_HEADER_MM;
         guTableHeaderPlaced = true;
       }
     }
@@ -425,6 +432,7 @@ export const generateCustomerBillPDF = async (
       fontSize: 8,
       skipHeaderRow: useGu && guTableHeaderPlaced,
       tableTopY: useGu && guTableHeaderPlaced ? tableTopY : undefined,
+      headerRowMm: useGu && guTableHeaderPlaced ? GUJARATI_TABLE_HEADER_MM : undefined,
     });
 
     const price = getCustomerPriceForMonth(customer, year, month);

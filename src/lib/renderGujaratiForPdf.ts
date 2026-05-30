@@ -85,12 +85,15 @@ export const renderGujaratiTextLines = async (
   }
 };
 
+/** Height (mm) reserved for Gujarati table header row in the PDF grid. */
+export const GUJARATI_TABLE_HEADER_MM = 8;
+
 /** One horizontal row of Gujarati column headers (matches English table header layout). */
 export const renderGujaratiTableHeaderRow = async (
   cells: string[],
   colWidthsMm: number[],
   totalWidthMm: number,
-  fontSizePt = 10
+  fontSizePt = 9
 ): Promise<{ dataUrl: string; widthPx: number; heightPx: number } | null> => {
   if (typeof document === "undefined" || cells.length === 0) return null;
 
@@ -111,29 +114,41 @@ export const renderGujaratiTableHeaderRow = async (
       "box-sizing:border-box",
     ].join(";");
 
-    const row = document.createElement("div");
-    row.style.cssText = "display:flex;flex-direction:row;align-items:flex-end;width:100%;";
+    const table = document.createElement("table");
+    table.style.cssText = [
+      "width:100%",
+      "border-collapse:collapse",
+      "table-layout:fixed",
+      `height:${GUJARATI_TABLE_HEADER_MM}mm`,
+    ].join(";");
 
+    const tr = document.createElement("tr");
     cells.forEach((text, index) => {
-      const cell = document.createElement("div");
+      const td = document.createElement("td");
       const w = colWidthsMm[index] ?? 20;
-      cell.style.cssText = [
-        `flex:0 0 ${w}mm`,
+      td.style.cssText = [
         `width:${w}mm`,
-        `max-width:${w}mm`,
+        "border:1px solid #000",
+        "text-align:center",
+        "vertical-align:middle",
         `font-size:${fontSizePt}pt`,
         "font-weight:600",
-        "line-height:1.15",
-        "overflow:hidden",
-        "word-break:break-word",
+        "line-height:1.35",
+        "padding:3px 2px",
+        "overflow:visible",
       ].join(";");
-      cell.textContent = text;
-      row.appendChild(cell);
+      td.textContent = text;
+      tr.appendChild(td);
     });
+    table.appendChild(tr);
+    container.appendChild(table);
 
-    container.appendChild(row);
     document.body.appendChild(container);
-    const canvas = await html2canvas(container, { scale: 2.5, backgroundColor: "#ffffff" });
+    const canvas = await html2canvas(container, {
+      scale: 2.5,
+      backgroundColor: "#ffffff",
+      logging: false,
+    });
     document.body.removeChild(container);
 
     return {
