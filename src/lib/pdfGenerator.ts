@@ -23,6 +23,7 @@ import {
   GUJARATI_TABLE_HEADER_MM,
   renderGujaratiSummaryTable,
   renderGujaratiBarLine,
+  renderGujaratiCenteredLines,
   type GujaratiTextLine,
   type GujaratiSummaryRow,
 } from "./renderGujaratiForPdf";
@@ -245,6 +246,20 @@ export const generateCustomerBillPDF = async (
     }
     doc.addImage(img.dataUrl, "PNG", margin, yPos, w, h);
     yPos += h + (compact ? 1 : 3);
+    return true;
+  };
+
+  const addGuCenteredBlock = async (lines: GujaratiTextLine[]) => {
+    const w = contentWidthMm();
+    const img = await renderGujaratiCenteredLines(lines, w);
+    if (!img) return false;
+    const h = (img.heightPx / img.widthPx) * w;
+    if (yPos + h > pageHeight - margin - 12) {
+      doc.addPage();
+      yPos = margin;
+    }
+    doc.addImage(img.dataUrl, "PNG", margin, yPos, w, h);
+    yPos += h + 4;
     return true;
   };
 
@@ -852,15 +867,18 @@ export const generateCustomerBillPDF = async (
     }
 
     addLine(margin, yPos, pageWidth - margin, yPos);
-    yPos += 10;
+    yPos += 8;
 
+    // Title + scan hint ABOVE QR (centered stack)
     if (useGu) {
-      await addGuImageBlock([
+      await addGuCenteredBlock([
         { text: tPdf("billing.payViaUpi"), bold: true, fontSizePt: 14 },
         { text: tPdf("billing.scanQrPay"), fontSizePt: 11 },
       ]);
     } else {
       addText(tHelv("billing.payViaUpi"), pageWidth / 2, yPos, 14, "bold", "center");
+      yPos += 7;
+      addText(tHelv("billing.scanQrPay"), pageWidth / 2, yPos, 10, "normal", "center");
       yPos += 8;
     }
 
@@ -881,63 +899,70 @@ export const generateCustomerBillPDF = async (
       const qrCodeDataUrl = await generateQRCode(upiUrl);
       
       if (qrCodeDataUrl) {
-        // Calculate QR code position (center of page)
         const qrSize = 50;
         const qrX = (pageWidth - qrSize) / 2;
         doc.addImage(qrCodeDataUrl, "PNG", qrX, yPos, qrSize, qrSize);
-        yPos += qrSize + 5;
+        yPos += qrSize + 8;
 
-        if (!useGu) {
-          addText(tHelv("billing.scanQrPay"), pageWidth / 2, yPos, 10, "normal", "center");
-          yPos += 6;
-        }
-
-        const upiLines: GujaratiTextLine[] = [
-          { text: `${useGu ? tPdf("billing.upiIdLabel") : tHelv("billing.upiIdLabel")}: ${upiId}`, fontSizePt: 10 },
+        // UPI ID + amount BELOW QR (centered)
+        const upiFooterLines: GujaratiTextLine[] = [
+          {
+            text: `${useGu ? tPdf("billing.upiIdLabel") : tHelv("billing.upiIdLabel")}: ${upiId}`,
+            fontSizePt: 10,
+            bold: true,
+          },
         ];
         if (remainingAmount > 0) {
-          upiLines.push({
+          upiFooterLines.push({
             text: `${useGu ? tPdf("billing.amount") : tHelv("billing.amount")}: ${formatAmount(remainingAmount)}`,
             bold: true,
             fontSizePt: 11,
           });
         } else {
-          upiLines.push({
+          upiFooterLines.push({
             text: useGu ? tPdf("billing.payAnyAmount") : tHelv("billing.payAnyAmount"),
             fontSizePt: 10,
           });
         }
         if (useGu) {
-          await addGuImageBlock(upiLines);
+          await addGuCenteredBlock(upiFooterLines);
         } else {
-          upiLines.forEach((line) => {
+          upiFooterLines.forEach((line) => {
+            addText(
+              line.text,
+              pageWidth / 2,
+              yPos,
+              line.fontSizePt ?? 10,
+              line.bold ? "bold" : "normal",
+              "center"
+            );
+            yPos += 6;
+          });
+        }
+        yPos += 6;
+      } else {
+        const footerLabel = useGu ? tPdf : tHelv;
+        const upiFooterLines: GujaratiTextLine[] = [
+          { text: `${footerLabel("billing.upiIdLabel")}: ${upiId}`, bold: true, fontSizePt: 10 },
+        ];
+        if (remainingAmount > 0) {
+          upiFooterLines.push({
+            text: `${footerLabel("billing.amount")}: ${formatAmount(remainingAmount)}`,
+            bold: true,
+            fontSizePt: 11,
+          });
+        } else {
+          upiFooterLines.push({ text: footerLabel("billing.payAnyAmount"), fontSizePt: 10 });
+        }
+        if (useGu) {
+          await addGuCenteredBlock(upiFooterLines);
+        } else {
+          upiFooterLines.forEach((line) => {
             addText(line.text, pageWidth / 2, yPos, line.fontSizePt ?? 10, line.bold ? "bold" : "normal", "center");
             yPos += 6;
           });
         }
         yPos += 8;
-      } else {
-        if (useGu) {
-          await addGuImageBlock([
-            { text: `${tPdf("billing.upiIdLabel")}: ${upiId}`, bold: true, fontSizePt: 10 },
-            {
-              text:
-                remainingAmount > 0
-                  ? `${tPdf("billing.amount")}: ${formatAmount(remainingAmount)}`
-                  : tPdf("billing.payAnyAmount"),
-              fontSizePt: 10,
-            },
-          ]);
-        } else {
-          addText(`${tHelv("billing.upiIdLabel")}: ${upiId}`, pageWidth / 2, yPos, 10, "bold", "center");
-          yPos += 6;
-          if (remainingAmount > 0) {
-            addText(`${tHelv("billing.amount")}: ${formatAmount(remainingAmount)}`, pageWidth / 2, yPos, 11, "bold", "center");
-          } else {
-            addText(tHelv("billing.payAnyAmount"), pageWidth / 2, yPos, 10, "normal", "center");
-          }
-          yPos += 8;
-        }
       }
     } catch {
       addText(`${tHelv("billing.upiIdLabel")}: ${upiId}`, pageWidth / 2, yPos, 10, "bold", "center");

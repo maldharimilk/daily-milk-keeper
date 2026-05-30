@@ -85,6 +85,57 @@ export const renderGujaratiTextLines = async (
   }
 };
 
+/** Gujarati lines centered (for UPI header/footer above/below QR). */
+export const renderGujaratiCenteredLines = async (
+  lines: GujaratiTextLine[],
+  widthMm = 170
+): Promise<{ dataUrl: string; widthPx: number; heightPx: number } | null> => {
+  if (typeof document === "undefined" || lines.length === 0) return null;
+
+  try {
+    await ensureGujaratiFont();
+    const html2canvas = (await import("html2canvas")).default;
+
+    const container = document.createElement("div");
+    container.style.cssText = [
+      "position:fixed",
+      "left:-10000px",
+      "top:0",
+      `width:${widthMm}mm`,
+      "padding:2mm 0",
+      "text-align:center",
+      'font-family:"Noto Sans Gujarati",sans-serif',
+      "font-size:11pt",
+      "line-height:1.45",
+      "color:#000",
+      "background:#fff",
+      "box-sizing:border-box",
+    ].join(";");
+
+    lines.forEach((line) => {
+      const p = document.createElement("p");
+      p.style.cssText = `margin:0 0 3px 0;text-align:center;font-size:${line.fontSizePt ?? 10}pt;${
+        line.bold ? "font-weight:600;" : "font-weight:400;"
+      }`;
+      p.textContent = line.text;
+      container.appendChild(p);
+    });
+
+    document.body.appendChild(container);
+    const canvas = await html2canvas(container, { scale: 2.5, backgroundColor: "#ffffff" });
+    document.body.removeChild(container);
+
+    return {
+      dataUrl: canvas.toDataURL("image/png"),
+      widthPx: canvas.width,
+      heightPx: canvas.height,
+    };
+  } catch (error) {
+    console.warn("Could not render centered Gujarati text:", error);
+    return null;
+  }
+};
+
 /** Height (mm) reserved for Gujarati table header row in the PDF grid. */
 export const GUJARATI_TABLE_HEADER_MM = 8;
 
