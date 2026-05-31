@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { format } from "date-fns";
+import DateInputField from "@/components/DateInputField";
 import { Link } from "react-router-dom";
 import { CalendarDays, IndianRupee, Receipt, Droplets, AlertCircle } from "lucide-react";
 import Header from "@/components/Header";
@@ -185,11 +186,10 @@ const Billing = () => {
               <span className="sm:hidden">{t("billing.pendingPayments") || "Pending"}</span>
               <span className="font-semibold">({pendingPayments.length})</span>
             </Button>
-            <Input
-              type="date"
+            <DateInputField
               value={selectedDate}
-              onChange={(e) => setSelectedDate(e.target.value)}
-              className="h-10 w-auto text-xs sm:text-sm"
+              onChange={setSelectedDate}
+              className="w-full max-w-[280px] sm:w-auto"
             />
           </div>
         </div>

@@ -68,7 +68,7 @@ export const isDualMilkCustomer = (customer: Customer): boolean =>
   customer.milkMode === "cow_buffalo";
 
 export const getCowPrice = (customer: Customer): number =>
-  customer.cowPricePerLtr ?? customer.pricePerLtr ?? 60;
+  customer.cowPricePerLtr ?? customer.pricePerLtr ?? 70;
 
 export const getBuffaloPrice = (customer: Customer): number =>
   customer.buffaloPricePerLtr ?? 60;

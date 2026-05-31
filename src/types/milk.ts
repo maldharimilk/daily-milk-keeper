@@ -91,7 +91,16 @@ export interface BillItem {
 export interface DairyPurchase {
   id: string;
   date: string; // YYYY-MM-DD format
-  brand: "amul_gold" | "taza" | "cow" | "tabelethi" | "other";
+  brand:
+    | "tabelethi"
+    | "amul_gold"
+    | "tabelo_2"
+    | "amul_gold_2"
+    | "mother_dairy"
+    | "vijay_dairy"
+    | "other"
+    | "taza"
+    | "cow";
   morningLtr: number;
   eveningLtr: number;
   liters: number; // Total: morningLtr + eveningLtr (calculated)

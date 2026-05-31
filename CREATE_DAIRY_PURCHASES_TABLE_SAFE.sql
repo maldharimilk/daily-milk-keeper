@@ -10,7 +10,9 @@ CREATE TABLE IF NOT EXISTS dairy_purchases (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id TEXT NOT NULL REFERENCES users(mobile) ON DELETE CASCADE,
   date DATE NOT NULL,
-  brand TEXT NOT NULL CHECK (brand IN ('amul_gold', 'taza', 'cow', 'tabelethi', 'other')),
+  brand TEXT NOT NULL CHECK (brand IN (
+    'tabelethi', 'amul_gold', 'tabelo_2', 'amul_gold_2', 'mother_dairy', 'vijay_dairy', 'other'
+  )),
   morning_ltr NUMERIC(10, 2) NOT NULL DEFAULT 0,
   evening_ltr NUMERIC(10, 2) NOT NULL DEFAULT 0,
   liters NUMERIC(10, 2) NOT NULL CHECK (liters > 0), -- Total: morning_ltr + evening_ltr

@@ -45,7 +45,7 @@ const mapCustomerRow = (c: Record<string, unknown>): Customer => ({
   milkMode: ((c.milk_mode as string) || "standard") as Customer["milkMode"],
   defaultMorningLtr: Number(c.default_morning_ltr) || 0,
   defaultEveningLtr: Number(c.default_evening_ltr) || 0,
-  pricePerLtr: Number(c.price_per_ltr) || 60,
+  pricePerLtr: Number(c.price_per_ltr) || 70,
   cowDefaultMorningLtr: c.cow_default_morning_ltr != null ? Number(c.cow_default_morning_ltr) : undefined,
   cowDefaultEveningLtr: c.cow_default_evening_ltr != null ? Number(c.cow_default_evening_ltr) : undefined,
   cowPricePerLtr: c.cow_price_per_ltr != null ? Number(c.cow_price_per_ltr) : undefined,

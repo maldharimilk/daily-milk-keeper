@@ -547,7 +547,7 @@ export const addCustomer = async (customer: Customer, position?: number): Promis
     customer.defaultEveningLtr = 0;
   }
   if (isNaN(customer.pricePerLtr) || customer.pricePerLtr <= 0) {
-    customer.pricePerLtr = 60; // Default price
+    customer.pricePerLtr = 70; // Default price
   }
   if (customer.openingBalance !== undefined && (isNaN(customer.openingBalance) || customer.openingBalance < 0)) {
     customer.openingBalance = 0;

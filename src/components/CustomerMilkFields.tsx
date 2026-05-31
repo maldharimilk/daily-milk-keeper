@@ -2,6 +2,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { DEFAULT_PRICE_PER_LTR } from "@/lib/milkDefaults";
 
 export interface MilkFieldsState {
   dualMilk: boolean;
@@ -162,10 +163,10 @@ export function milkFieldsFromCustomer(customer: import("@/types/milk").Customer
     dualMilk: dual,
     morningLtr: String(customer.defaultMorningLtr),
     eveningLtr: String(customer.defaultEveningLtr),
-    pricePerLtr: String(customer.pricePerLtr || 60),
+    pricePerLtr: String(customer.pricePerLtr || DEFAULT_PRICE_PER_LTR),
     cowMorningLtr: String(customer.cowDefaultMorningLtr ?? customer.defaultMorningLtr ?? 0),
     cowEveningLtr: String(customer.cowDefaultEveningLtr ?? customer.defaultEveningLtr ?? 0),
-    cowPricePerLtr: String(customer.cowPricePerLtr ?? customer.pricePerLtr ?? 60),
+    cowPricePerLtr: String(customer.cowPricePerLtr ?? customer.pricePerLtr ?? DEFAULT_PRICE_PER_LTR),
     buffaloMorningLtr: String(customer.buffaloDefaultMorningLtr ?? 0),
     buffaloEveningLtr: String(customer.buffaloDefaultEveningLtr ?? 0),
     buffaloPricePerLtr: String(customer.buffaloPricePerLtr ?? 70),
@@ -179,7 +180,7 @@ export function applyMilkFieldsToCustomer(
   if (!fields.dualMilk) {
     const morning = parseFloat(fields.morningLtr) || 0;
     const evening = parseFloat(fields.eveningLtr) || 0;
-    const price = parseFloat(fields.pricePerLtr) || 60;
+    const price = parseFloat(fields.pricePerLtr) || DEFAULT_PRICE_PER_LTR;
     return {
       ...base,
       milkMode: "standard",
@@ -199,7 +200,7 @@ export function applyMilkFieldsToCustomer(
   const cowE = parseFloat(fields.cowEveningLtr) || 0;
   const bufM = parseFloat(fields.buffaloMorningLtr) || 0;
   const bufE = parseFloat(fields.buffaloEveningLtr) || 0;
-  const cowPrice = parseFloat(fields.cowPricePerLtr) || 60;
+  const cowPrice = parseFloat(fields.cowPricePerLtr) || DEFAULT_PRICE_PER_LTR;
   const bufPrice = parseFloat(fields.buffaloPricePerLtr) || 70;
 
   return {

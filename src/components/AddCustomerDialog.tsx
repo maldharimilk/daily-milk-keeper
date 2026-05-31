@@ -19,6 +19,7 @@ import CustomerMilkFields, {
   applyMilkFieldsToCustomer,
   MilkFieldsState,
 } from "@/components/CustomerMilkFields";
+import { DEFAULT_PRICE_PER_LTR } from "@/lib/milkDefaults";
 
 interface AddCustomerDialogProps {
   onCustomerAdded: () => void;
@@ -33,10 +34,10 @@ const AddCustomerDialog = ({ onCustomerAdded }: AddCustomerDialogProps) => {
     dualMilk: false,
     morningLtr: "1",
     eveningLtr: "0",
-    pricePerLtr: "60",
+    pricePerLtr: String(DEFAULT_PRICE_PER_LTR),
     cowMorningLtr: "1",
     cowEveningLtr: "0",
-    cowPricePerLtr: "60",
+    cowPricePerLtr: String(DEFAULT_PRICE_PER_LTR),
     buffaloMorningLtr: "0",
     buffaloEveningLtr: "0",
     buffaloPricePerLtr: "70",
@@ -83,7 +84,7 @@ const AddCustomerDialog = ({ onCustomerAdded }: AddCustomerDialogProps) => {
         address: address.trim(),
         defaultMorningLtr: 0,
         defaultEveningLtr: 0,
-        pricePerLtr: 60,
+        pricePerLtr: DEFAULT_PRICE_PER_LTR,
         createdAt: new Date().toISOString(),
         openingBalance: parseFloat(openingBalance) || 0,
       },
@@ -107,10 +108,10 @@ const AddCustomerDialog = ({ onCustomerAdded }: AddCustomerDialogProps) => {
         dualMilk: false,
         morningLtr: "1",
         eveningLtr: "0",
-        pricePerLtr: "60",
+        pricePerLtr: String(DEFAULT_PRICE_PER_LTR),
         cowMorningLtr: "1",
         cowEveningLtr: "0",
-        cowPricePerLtr: "60",
+        cowPricePerLtr: String(DEFAULT_PRICE_PER_LTR),
         buffaloMorningLtr: "0",
         buffaloEveningLtr: "0",
         buffaloPricePerLtr: "70",

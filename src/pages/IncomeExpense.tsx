@@ -54,6 +54,14 @@ import { generateDairyBrandBillPDF } from "@/lib/dairyBillPdfGenerator";
 import { generateOtherExpenseCategoryBillPDF } from "@/lib/otherExpenseBillPdfGenerator";
 import { getUser, getEntriesAsync, getCustomersAsync, getDairyPurchasesAsync, addDairyPurchase, updateDairyPurchase, deleteDairyPurchase } from "@/lib/storage";
 import { supabaseIncomeExpenseService } from "@/lib/supabaseService";
+import {
+  DAIRY_BRANDS,
+  DEFAULT_DAIRY_BRAND,
+  LEGACY_DAIRY_BRANDS,
+  getDairyBrandDefaultPrice,
+  type DairyBrand,
+} from "@/lib/dairyBrands";
+import DateInputField from "@/components/DateInputField";
 
 const expenseCategories = [
   { value: "deposits", label: "Deposits" },
@@ -68,9 +76,8 @@ const expenseCategories = [
   { value: "other", label: "Other" },
 ];
 
-// Chart colors for categories (defined outside component)
-const DAIRY_BRANDS = ["amul_gold", "taza", "cow", "tabelethi", "other"] as const;
-type DairyBrand = (typeof DAIRY_BRANDS)[number];
+const ALL_DAIRY_BRAND_KEYS = [...DAIRY_BRANDS, ...LEGACY_DAIRY_BRANDS] as const;
+type DairyBrandFilter = "all" | (typeof ALL_DAIRY_BRAND_KEYS)[number];
 
 const categoryColors = [
   "#ef4444", // red
@@ -102,7 +109,7 @@ const IncomeExpensePage = () => {
   const [editDairyPurchase, setEditDairyPurchase] = useState<DairyPurchase | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [deleteDairyId, setDeleteDairyId] = useState<string | null>(null);
-  const [dairyBrandFilter, setDairyBrandFilter] = useState<"all" | DairyBrand>("all");
+  const [dairyBrandFilter, setDairyBrandFilter] = useState<DairyBrandFilter>("all");
   const [downloadingDairyBrand, setDownloadingDairyBrand] = useState<string | null>(null);
   const [otherCategoryFilter, setOtherCategoryFilter] = useState<"all" | string>("all");
   const [downloadingOtherCategory, setDownloadingOtherCategory] = useState<string | null>(null);
@@ -115,10 +122,12 @@ const IncomeExpensePage = () => {
   const [note, setNote] = useState<string>("");
   
   // Form state for dairy purchases
-  const [dairyBrand, setDairyBrand] = useState<"amul_gold" | "taza" | "cow" | "tabelethi" | "other">("amul_gold");
+  const [dairyBrand, setDairyBrand] = useState<DairyBrand>(DEFAULT_DAIRY_BRAND);
   const [dairyMorningLtr, setDairyMorningLtr] = useState<string>("");
   const [dairyEveningLtr, setDairyEveningLtr] = useState<string>("");
-  const [dairyPricePerLiter, setDairyPricePerLiter] = useState<string>("");
+  const [dairyPricePerLiter, setDairyPricePerLiter] = useState<string>(
+    getDairyBrandDefaultPrice(DEFAULT_DAIRY_BRAND)
+  );
   const [dairyDate, setDairyDate] = useState<string>(format(new Date(), "yyyy-MM-dd"));
   const [dairyNote, setDairyNote] = useState<string>("");
 
@@ -455,7 +464,11 @@ const IncomeExpensePage = () => {
 
   const handleDairyEdit = (purchase: DairyPurchase) => {
     setEditDairyPurchase(purchase);
-    setDairyBrand(purchase.brand);
+    setDairyBrand(
+      (DAIRY_BRANDS as readonly string[]).includes(purchase.brand)
+        ? (purchase.brand as DairyBrand)
+        : DEFAULT_DAIRY_BRAND
+    );
     setDairyMorningLtr(purchase.morningLtr?.toString() || "");
     setDairyEveningLtr(purchase.eveningLtr?.toString() || "");
     setDairyPricePerLiter(purchase.pricePerLiter.toString());
@@ -466,12 +479,19 @@ const IncomeExpensePage = () => {
 
   const resetDairyForm = () => {
     setEditDairyPurchase(null);
-    setDairyBrand("amul_gold");
+    setDairyBrand(DEFAULT_DAIRY_BRAND);
     setDairyMorningLtr("");
     setDairyEveningLtr("");
-    setDairyPricePerLiter("");
+    setDairyPricePerLiter(getDairyBrandDefaultPrice(DEFAULT_DAIRY_BRAND));
     setDairyDate(format(new Date(), "yyyy-MM-dd"));
     setDairyNote("");
+  };
+
+  const handleDairyBrandChange = (brand: DairyBrand) => {
+    setDairyBrand(brand);
+    if (!editDairyPurchase) {
+      setDairyPricePerLiter(getDairyBrandDefaultPrice(brand));
+    }
   };
 
   const resetForm = () => {
@@ -608,7 +628,7 @@ const IncomeExpensePage = () => {
   }, [filteredDairyPurchases]);
 
   const dairyBrandBillSummary = useMemo(() => {
-    const map = new Map<DairyBrand, { liters: number; amount: number; count: number }>();
+    const map = new Map<string, { liters: number; amount: number; count: number }>();
     periodDairyPurchases.forEach((p) => {
       const cur = map.get(p.brand) || { liters: 0, amount: 0, count: 0 };
       map.set(p.brand, {
@@ -617,13 +637,18 @@ const IncomeExpensePage = () => {
         count: cur.count + 1,
       });
     });
-    return DAIRY_BRANDS.filter((b) => map.has(b)).map((brand) => ({
+    return ALL_DAIRY_BRAND_KEYS.filter((b) => map.has(b)).map((brand) => ({
       brand,
       ...map.get(brand)!,
     }));
   }, [periodDairyPurchases]);
 
-  const getBrandPeriodPurchases = (brand: DairyBrand) =>
+  const dairyBrandsInPeriod = useMemo(() => {
+    const set = new Set(periodDairyPurchases.map((p) => p.brand));
+    return ALL_DAIRY_BRAND_KEYS.filter((b) => set.has(b));
+  }, [periodDairyPurchases]);
+
+  const getBrandPeriodPurchases = (brand: string) =>
     periodDairyPurchases.filter((p) => p.brand === brand);
 
   const computeBrandTotals = (purchases: DairyPurchase[]) =>
@@ -703,7 +728,7 @@ const IncomeExpensePage = () => {
     }
   };
 
-  const handleDownloadDairyBrandPdf = async (brand: DairyBrand) => {
+  const handleDownloadDairyBrandPdf = async (brand: Exclude<DairyBrandFilter, "all">) => {
     const purchases = getBrandPeriodPurchases(brand);
     if (purchases.length === 0) {
       toast({
@@ -826,11 +851,10 @@ const IncomeExpensePage = () => {
               </Button>
             </div>
             {/* Date Selector */}
-            <Input
-              type="date"
+            <DateInputField
               value={selectedDate}
-              onChange={(e) => setSelectedDate(e.target.value)}
-              className="h-9 sm:h-10 w-auto text-xs sm:text-sm"
+              onChange={setSelectedDate}
+              className="w-full max-w-[280px] sm:max-w-xs"
             />
           </div>
         </div>
@@ -1020,20 +1044,20 @@ const IncomeExpensePage = () => {
                       <form onSubmit={handleDairySubmit} className="space-y-4 pt-2">
                         <div className="space-y-2">
                           <Label>{t("incomeExpense.date")}</Label>
-                          <Input type="date" value={dairyDate} onChange={(e) => setDairyDate(e.target.value)} required />
+                          <DateInputField value={dairyDate} onChange={setDairyDate} required />
                         </div>
                         <div className="space-y-2">
                           <Label>{t("incomeExpense.brand")}</Label>
-                          <Select value={dairyBrand} onValueChange={(v: any) => setDairyBrand(v)}>
+                          <Select value={dairyBrand} onValueChange={handleDairyBrandChange}>
                             <SelectTrigger>
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                              <SelectItem value="amul_gold">{t("incomeExpense.brand.amul_gold")}</SelectItem>
-                              <SelectItem value="taza">{t("incomeExpense.brand.taza")}</SelectItem>
-                              <SelectItem value="cow">{t("incomeExpense.brand.cow")}</SelectItem>
-                              <SelectItem value="tabelethi">{t("incomeExpense.brand.tabelethi")}</SelectItem>
-                              <SelectItem value="other">{t("incomeExpense.brand.other")}</SelectItem>
+                              {DAIRY_BRANDS.map((brand) => (
+                                <SelectItem key={brand} value={brand}>
+                                  {t(`incomeExpense.brand.${brand}`)}
+                                </SelectItem>
+                              ))}
                             </SelectContent>
                           </Select>
                         </div>
@@ -1120,14 +1144,14 @@ const IncomeExpensePage = () => {
                     <Label className="text-xs sm:text-sm">{t("incomeExpense.filterByBrand")}</Label>
                     <Select
                       value={dairyBrandFilter}
-                      onValueChange={(v) => setDairyBrandFilter(v as "all" | DairyBrand)}
+                      onValueChange={(v) => setDairyBrandFilter(v as DairyBrandFilter)}
                     >
                       <SelectTrigger className="h-10">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="all">{t("incomeExpense.allBrands")}</SelectItem>
-                        {DAIRY_BRANDS.map((brand) => (
+                        {dairyBrandsInPeriod.map((brand) => (
                           <SelectItem key={brand} value={brand}>
                             {t(`incomeExpense.brand.${brand}`)}
                           </SelectItem>
@@ -1526,7 +1550,7 @@ const IncomeExpensePage = () => {
                   </div>
                   <div className="space-y-2">
                     <Label>{t("incomeExpense.date")}</Label>
-                    <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
+                    <DateInputField value={date} onChange={setDate} required />
                   </div>
                   <div className="space-y-2">
                     <Label>{t("incomeExpense.paymentMethod")}</Label>

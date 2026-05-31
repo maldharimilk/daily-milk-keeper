@@ -1,5 +1,7 @@
 import { useState, useEffect, useMemo } from "react";
 import { format } from "date-fns";
+import DateInputField from "@/components/DateInputField";
+import { parseLocalDate } from "@/lib/dateDisplay";
 import { CalendarDays, Save, Droplets, Users, Search, X, Sun, Moon, Sunrise } from "lucide-react";
 import Header from "@/components/Header";
 import DailyEntryRow from "@/components/DailyEntryRow";
@@ -185,7 +187,7 @@ const Index = () => {
 
       setEntries((prev) => prev.map((e) => ({ ...e, isModified: true })));
 
-      const dateObj = new Date(selectedDate);
+      const dateObj = parseLocalDate(selectedDate);
       const day = formatNumber(dateObj.getDate(), language);
       const month = translateMonthName(format(dateObj, "MMM"), language, false);
       const year = formatNumber(dateObj.getFullYear(), language);
@@ -293,7 +295,7 @@ const Index = () => {
                 <p className="text-xs sm:text-sm text-muted-foreground break-words">{t("entry.selectedDate")}</p>
                 <p className="font-heading text-base sm:text-lg font-bold break-words">
                   {(() => {
-                    const dateObj = new Date(selectedDate);
+                    const dateObj = parseLocalDate(selectedDate);
                     const day = formatNumber(dateObj.getDate(), language);
                     const month = translateMonthName(format(dateObj, "MMM"), language, false);
                     const year = formatNumber(dateObj.getFullYear(), language);
@@ -332,11 +334,10 @@ const Index = () => {
         {/* Date Picker & Save Button */}
         <div className="mb-4 sm:mb-6 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 sm:gap-4">
           <div className="flex items-center gap-3 w-full sm:w-auto">
-            <Input
-              type="date"
+            <DateInputField
               value={selectedDate}
-              onChange={(e) => setSelectedDate(e.target.value)}
-              className="h-10 sm:h-11 w-full sm:w-auto text-sm sm:text-base"
+              onChange={setSelectedDate}
+              className="w-full sm:max-w-xs"
             />
           </div>
 

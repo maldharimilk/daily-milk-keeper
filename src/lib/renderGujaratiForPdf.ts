@@ -137,7 +137,7 @@ export const renderGujaratiCenteredLines = async (
 };
 
 /** Height (mm) reserved for Gujarati table header row in the PDF grid. */
-export const GUJARATI_TABLE_HEADER_MM = 8;
+export const GUJARATI_TABLE_HEADER_MM = 9;
 
 /** One horizontal row of Gujarati column headers (matches English table header layout). */
 export const renderGujaratiTableHeaderRow = async (
@@ -185,8 +185,9 @@ export const renderGujaratiTableHeaderRow = async (
         `font-size:${fontSizePt}pt`,
         "font-weight:600",
         "line-height:1.35",
-        "padding:3px 2px",
+        "padding:4px 2px",
         "overflow:visible",
+        "white-space:nowrap",
       ].join(";");
       td.textContent = text;
       tr.appendChild(td);
