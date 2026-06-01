@@ -14,6 +14,7 @@ import { TrendingUp } from "lucide-react";
 import { Customer } from "@/types/milk";
 import { updateCustomer } from "@/lib/storage";
 import {
+  getFirstDayOfCurrentMonth,
   getFirstDayOfNextMonth,
   monthInputToFirstDay,
 } from "@/lib/priceUtils";
@@ -74,9 +75,9 @@ const BulkPriceIncreaseDialog = ({
       return;
     }
 
-    let effectiveFrom: string | null = nextMonthDate;
+    let effectiveFrom: string = nextMonthDate;
     if (when === "now") {
-      effectiveFrom = null;
+      effectiveFrom = getFirstDayOfCurrentMonth();
     } else if (when === "pick_month") {
       effectiveFrom = monthInputToFirstDay(fromMonth);
       if (!effectiveFrom) {
@@ -94,34 +95,24 @@ const BulkPriceIncreaseDialog = ({
       for (const c of targets) {
         const base = c.pricePerLtr || 60;
         const newPrice = base + inc;
-        if (when === "now") {
-          await updateCustomer({
-            ...c,
-            pricePerLtr: newPrice,
-            scheduledPricePerLtr: undefined,
-            scheduledPriceFrom: undefined,
-          });
-        } else {
-          await updateCustomer({
-            ...c,
-            scheduledPricePerLtr: newPrice,
-            scheduledPriceFrom: effectiveFrom!,
-          });
-        }
+        await updateCustomer({
+          ...c,
+          pricePerLtr: base,
+          scheduledPricePerLtr: newPrice,
+          scheduledPriceFrom: effectiveFrom,
+        });
       }
       onUpdated();
       const dateLabel =
         when === "now"
-          ? t("price.bulkNowLabel")
+          ? format(new Date(effectiveFrom + "T12:00:00"), "MMMM yyyy")
           : when === "next_month"
             ? nextMonthLabel
-            : format(new Date(effectiveFrom! + "T12:00:00"), "MMMM yyyy");
+            : format(new Date(effectiveFrom + "T12:00:00"), "MMMM yyyy");
 
       toast({
         title: t("price.bulkSaved"),
-        description: t(
-          when === "now" ? "price.bulkSavedNowDesc" : "price.bulkSavedDesc"
-        )
+        description: t("price.bulkSavedDesc")
           .replace("{count}", String(targets.length))
           .replace("{date}", dateLabel)
           .replace("{amount}", String(inc)),

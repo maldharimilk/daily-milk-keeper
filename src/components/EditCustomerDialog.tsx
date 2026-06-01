@@ -15,6 +15,7 @@ import { Pencil, User } from "lucide-react";
 import { Customer } from "@/types/milk";
 import { updateCustomer } from "@/lib/storage";
 import {
+  getFirstDayOfCurrentMonth,
   getFirstDayOfNextMonth,
   getCurrentCustomerPrice,
   hasUpcomingPriceChange,
@@ -94,8 +95,8 @@ const EditCustomerDialog = ({
   };
 
   const applyPriceNow = async () => {
-    const price = parseFloat(milkFields.pricePerLtr);
-    if (isNaN(price) || price <= 0) {
+    const newPrice = parseFloat(milkFields.pricePerLtr);
+    if (isNaN(newPrice) || newPrice <= 0) {
       toast({
         title: t("price.error"),
         description: t("price.errorInvalid"),
@@ -103,6 +104,7 @@ const EditCustomerDialog = ({
       });
       return;
     }
+    const basePrice = customer.pricePerLtr || 60;
     try {
       const updated = applyMilkFieldsToCustomer(
         {
@@ -112,18 +114,22 @@ const EditCustomerDialog = ({
           address: address.trim(),
           openingBalance: parseFloat(openingBalance) || 0,
           order: position ? parseInt(position, 10) : undefined,
-          pricePerLtr: price,
-          scheduledPricePerLtr: undefined,
-          scheduledPriceFrom: undefined,
+          pricePerLtr: basePrice,
+          scheduledPricePerLtr: newPrice,
+          scheduledPriceFrom: getFirstDayOfCurrentMonth(),
         },
         milkFields
       );
       await updateCustomer(updated);
       onUpdated(updated);
-      setScheduleChange(false);
+      setScheduleChange(true);
+      setNewPrice(String(newPrice));
       toast({
         title: t("price.saved"),
-        description: t("price.savedNow"),
+        description: t("price.savedFromThisMonth").replace(
+          "{date}",
+          format(new Date(getFirstDayOfCurrentMonth() + "T12:00:00"), "MMMM yyyy")
+        ),
       });
     } catch {
       toast({
@@ -214,12 +220,15 @@ const EditCustomerDialog = ({
         });
         return;
       }
+      const baseForPastMonths =
+        parseFloat(milkFields.pricePerLtr) || customer.pricePerLtr || 60;
       updated = {
         ...updated,
+        pricePerLtr: baseForPastMonths,
         scheduledPricePerLtr: scheduled,
         scheduledPriceFrom: nextMonthDate,
       };
-    } else {
+    } else if (!milkFields.dualMilk) {
       updated = {
         ...updated,
         scheduledPricePerLtr: undefined,

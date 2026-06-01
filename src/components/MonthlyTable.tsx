@@ -107,9 +107,7 @@ const MonthlyTable = ({ entries, year, month, pricePerLtr, customer, onDayClick 
       amount:
         entry && customer
           ? computeEntryDayAmount(entry, customer)
-          : entry
-            ? total * pricePerLtr
-            : "-",
+          : "-",
       hasEntry: !!entry,
     };
   });

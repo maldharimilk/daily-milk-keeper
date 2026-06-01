@@ -1,6 +1,12 @@
 import { format } from "date-fns";
 import { Customer } from "@/types/milk";
 
+/** First day of this calendar month (YYYY-MM-DD). */
+export const getFirstDayOfCurrentMonth = (): string => {
+  const now = new Date();
+  return format(new Date(now.getFullYear(), now.getMonth(), 1), "yyyy-MM-dd");
+};
+
 /** First day of next calendar month (YYYY-MM-DD). */
 export const getFirstDayOfNextMonth = (): string => {
   const now = new Date();
@@ -23,7 +29,11 @@ export const monthInputToFirstDay = (ym: string): string | null => {
 export const getCurrentCustomerPrice = (customer: Customer): number =>
   getCustomerPriceForDate(customer, format(new Date(), "yyyy-MM-dd"));
 
-/** Price per liter for a specific calendar month (respects scheduled price from date). */
+/**
+ * Price per liter for a specific calendar month.
+ * - Months before scheduledPriceFrom → pricePerLtr (older rate, e.g. May ₹72)
+ * - From scheduled month onward → scheduledPricePerLtr (e.g. June ₹74)
+ */
 export const getCustomerPriceForMonth = (
   customer: Customer,
   year: number,
@@ -31,17 +41,22 @@ export const getCustomerPriceForMonth = (
 ): number => {
   const base = customer.pricePerLtr || 60;
   if (
-    customer.scheduledPricePerLtr != null &&
-    customer.scheduledPriceFrom
+    customer.scheduledPricePerLtr == null ||
+    !customer.scheduledPriceFrom
   ) {
-    const eff = new Date(customer.scheduledPriceFrom + "T12:00:00");
-    const effY = eff.getFullYear();
-    const effM = eff.getMonth();
-    if (year > effY || (year === effY && month >= effM)) {
-      return customer.scheduledPricePerLtr;
-    }
+    return base;
   }
-  return base;
+
+  const eff = new Date(customer.scheduledPriceFrom + "T12:00:00");
+  const effY = eff.getFullYear();
+  const effM = eff.getMonth();
+  const billBeforeSchedule =
+    year < effY || (year === effY && month < effM);
+
+  if (billBeforeSchedule) {
+    return base;
+  }
+  return customer.scheduledPricePerLtr;
 };
 
 /** Price for a single day (entry date). */
