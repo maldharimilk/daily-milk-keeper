@@ -13,10 +13,16 @@ import { Label } from "@/components/ui/label";
 import { TrendingUp } from "lucide-react";
 import { Customer } from "@/types/milk";
 import { updateCustomer } from "@/lib/storage";
-import { getFirstDayOfNextMonth } from "@/lib/priceUtils";
+import {
+  getFirstDayOfNextMonth,
+  monthInputToFirstDay,
+} from "@/lib/priceUtils";
 import { useToast } from "@/hooks/use-toast";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { format } from "date-fns";
+import { isDualMilkCustomer } from "@/lib/dualMilkUtils";
+
+type IncreaseWhen = "next_month" | "pick_month" | "now";
 
 interface BulkPriceIncreaseDialogProps {
   customers: Customer[];
@@ -29,9 +35,20 @@ const BulkPriceIncreaseDialog = ({
 }: BulkPriceIncreaseDialogProps) => {
   const [open, setOpen] = useState(false);
   const [increaseBy, setIncreaseBy] = useState("2");
+  const [when, setWhen] = useState<IncreaseWhen>("next_month");
+  const [fromMonth, setFromMonth] = useState(() => {
+    const d = new Date();
+    return format(new Date(d.getFullYear(), d.getMonth() + 1, 1), "yyyy-MM");
+  });
+  const [onlyWithoutSchedule, setOnlyWithoutSchedule] = useState(false);
   const [saving, setSaving] = useState(false);
   const { toast } = useToast();
   const { t } = useLanguage();
+
+  const eligible = customers.filter((c) => !isDualMilkCustomer(c));
+  const targets = onlyWithoutSchedule
+    ? eligible.filter((c) => !c.scheduledPricePerLtr || !c.scheduledPriceFrom)
+    : eligible;
 
   const nextMonthDate = getFirstDayOfNextMonth();
   const nextMonthLabel = format(new Date(nextMonthDate + "T12:00:00"), "MMMM yyyy");
@@ -48,22 +65,65 @@ const BulkPriceIncreaseDialog = ({
       return;
     }
 
+    if (targets.length === 0) {
+      toast({
+        title: t("price.error"),
+        description: t("price.bulkNoTargets"),
+        variant: "destructive",
+      });
+      return;
+    }
+
+    let effectiveFrom: string | null = nextMonthDate;
+    if (when === "now") {
+      effectiveFrom = null;
+    } else if (when === "pick_month") {
+      effectiveFrom = monthInputToFirstDay(fromMonth);
+      if (!effectiveFrom) {
+        toast({
+          title: t("price.error"),
+          description: t("price.errorInvalid"),
+          variant: "destructive",
+        });
+        return;
+      }
+    }
+
     setSaving(true);
     try {
-      for (const c of customers) {
+      for (const c of targets) {
         const base = c.pricePerLtr || 60;
-        await updateCustomer({
-          ...c,
-          scheduledPricePerLtr: base + inc,
-          scheduledPriceFrom: nextMonthDate,
-        });
+        const newPrice = base + inc;
+        if (when === "now") {
+          await updateCustomer({
+            ...c,
+            pricePerLtr: newPrice,
+            scheduledPricePerLtr: undefined,
+            scheduledPriceFrom: undefined,
+          });
+        } else {
+          await updateCustomer({
+            ...c,
+            scheduledPricePerLtr: newPrice,
+            scheduledPriceFrom: effectiveFrom!,
+          });
+        }
       }
       onUpdated();
+      const dateLabel =
+        when === "now"
+          ? t("price.bulkNowLabel")
+          : when === "next_month"
+            ? nextMonthLabel
+            : format(new Date(effectiveFrom! + "T12:00:00"), "MMMM yyyy");
+
       toast({
         title: t("price.bulkSaved"),
-        description: t("price.bulkSavedDesc")
-          .replace("{count}", String(customers.length))
-          .replace("{date}", nextMonthLabel)
+        description: t(
+          when === "now" ? "price.bulkSavedNowDesc" : "price.bulkSavedDesc"
+        )
+          .replace("{count}", String(targets.length))
+          .replace("{date}", dateLabel)
           .replace("{amount}", String(inc)),
       });
       setOpen(false);
@@ -78,7 +138,7 @@ const BulkPriceIncreaseDialog = ({
     }
   };
 
-  if (customers.length === 0) return null;
+  if (eligible.length === 0) return null;
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -88,14 +148,10 @@ const BulkPriceIncreaseDialog = ({
           {t("price.bulkIncrease")}
         </Button>
       </DialogTrigger>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-md max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{t("price.bulkTitle")}</DialogTitle>
-          <DialogDescription>
-            {t("price.bulkSubtitle")
-              .replace("{count}", String(customers.length))
-              .replace("{date}", nextMonthLabel)}
-          </DialogDescription>
+          <DialogDescription>{t("price.bulkSubtitleNew")}</DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-2">
@@ -109,7 +165,65 @@ const BulkPriceIncreaseDialog = ({
             />
             <p className="text-xs text-muted-foreground">{t("price.bulkExample")}</p>
           </div>
-          <Button type="submit" disabled={saving} className="w-full">
+
+          <div className="space-y-2">
+            <Label>{t("price.bulkWhen")}</Label>
+            <div className="flex flex-col gap-2">
+              <label className="flex items-center gap-2 text-sm cursor-pointer">
+                <input
+                  type="radio"
+                  name="bulk-when"
+                  checked={when === "next_month"}
+                  onChange={() => setWhen("next_month")}
+                />
+                {t("price.bulkWhenNextMonth").replace("{date}", nextMonthLabel)}
+              </label>
+              <label className="flex items-center gap-2 text-sm cursor-pointer">
+                <input
+                  type="radio"
+                  name="bulk-when"
+                  checked={when === "pick_month"}
+                  onChange={() => setWhen("pick_month")}
+                />
+                {t("price.bulkWhenPickMonth")}
+              </label>
+              {when === "pick_month" && (
+                <Input
+                  type="month"
+                  value={fromMonth}
+                  onChange={(e) => setFromMonth(e.target.value)}
+                  className="ml-6"
+                />
+              )}
+              <label className="flex items-center gap-2 text-sm cursor-pointer">
+                <input
+                  type="radio"
+                  name="bulk-when"
+                  checked={when === "now"}
+                  onChange={() => setWhen("now")}
+                />
+                {t("price.bulkWhenNow")}
+              </label>
+            </div>
+            <p className="text-xs text-muted-foreground">{t("price.bulkWhenHint")}</p>
+          </div>
+
+          <label className="flex items-center gap-2 text-sm cursor-pointer">
+            <input
+              type="checkbox"
+              checked={onlyWithoutSchedule}
+              onChange={(e) => setOnlyWithoutSchedule(e.target.checked)}
+            />
+            {t("price.bulkOnlyUnscheduled")}
+          </label>
+
+          <p className="text-xs text-muted-foreground">
+            {t("price.bulkTargetCount")
+              .replace("{count}", String(targets.length))
+              .replace("{total}", String(eligible.length))}
+          </p>
+
+          <Button type="submit" disabled={saving || targets.length === 0} className="w-full">
             {saving ? t("price.saving") : t("price.bulkConfirm")}
           </Button>
         </form>

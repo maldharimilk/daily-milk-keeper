@@ -1,5 +1,5 @@
 import { Customer, DailyEntry, Payment, BillItem, DairyPurchase } from "@/types/milk";
-import { applyDueScheduledPrice, getCustomerPriceForMonth } from "@/lib/priceUtils";
+import { getCustomerPriceForMonth } from "@/lib/priceUtils";
 import {
   compactCustomerOrders,
   hasDuplicateOrGappedOrders,
@@ -206,23 +206,6 @@ export const getCustomers = (): Customer[] => {
 };
 
 /** Push phone-only local customers to Supabase (fixes FK errors on daily entries). */
-/** When scheduled date has passed, promote scheduled price to current and save. */
-const applyDueScheduledPricesOnCustomers = async (
-  customers: Customer[]
-): Promise<Customer[]> => {
-  const updated = customers.map(applyDueScheduledPrice);
-  const changed = updated.filter(
-    (c, i) =>
-      c.pricePerLtr !== customers[i].pricePerLtr ||
-      c.scheduledPricePerLtr !== customers[i].scheduledPricePerLtr
-  );
-  if (changed.length > 0 && isSupabaseConfigured()) {
-    await Promise.all(changed.map((c) => supabaseCustomerService.saveCustomer(c)));
-    localStorage.setItem(CUSTOMERS_KEY, JSON.stringify(updated));
-  }
-  return updated;
-};
-
 let customersSyncInFlight: Promise<Customer[]> | null = null;
 
 const doSyncLocalCustomersToSupabase = async (): Promise<Customer[]> => {
@@ -242,7 +225,6 @@ const doSyncLocalCustomersToSupabase = async (): Promise<Customer[]> => {
     return localCustomers;
   }
 
-  supabaseCustomers = await applyDueScheduledPricesOnCustomers(supabaseCustomers);
   if (hasDuplicateOrGappedOrders(supabaseCustomers)) {
     supabaseCustomers = compactCustomerOrders(supabaseCustomers);
     await Promise.all(

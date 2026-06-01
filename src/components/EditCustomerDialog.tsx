@@ -14,7 +14,11 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Pencil, User } from "lucide-react";
 import { Customer } from "@/types/milk";
 import { updateCustomer } from "@/lib/storage";
-import { getFirstDayOfNextMonth } from "@/lib/priceUtils";
+import {
+  getFirstDayOfNextMonth,
+  getCurrentCustomerPrice,
+  hasUpcomingPriceChange,
+} from "@/lib/priceUtils";
 import { useToast } from "@/hooks/use-toast";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { format } from "date-fns";
@@ -80,9 +84,77 @@ const EditCustomerDialog = ({
   }, [open, customer]);
 
   const applyIncrease = () => {
-    const base = parseFloat(milkFields.pricePerLtr) || customer.pricePerLtr || 60;
+    const base =
+      parseFloat(milkFields.pricePerLtr) ||
+      getCurrentCustomerPrice(customer) ||
+      customer.pricePerLtr ||
+      60;
     const inc = parseFloat(increaseBy) || 0;
     setNewPrice(String(base + inc));
+  };
+
+  const applyPriceNow = async () => {
+    const price = parseFloat(milkFields.pricePerLtr);
+    if (isNaN(price) || price <= 0) {
+      toast({
+        title: t("price.error"),
+        description: t("price.errorInvalid"),
+        variant: "destructive",
+      });
+      return;
+    }
+    try {
+      const updated = applyMilkFieldsToCustomer(
+        {
+          ...customer,
+          name: name.trim(),
+          phone: phone.trim(),
+          address: address.trim(),
+          openingBalance: parseFloat(openingBalance) || 0,
+          order: position ? parseInt(position, 10) : undefined,
+          pricePerLtr: price,
+          scheduledPricePerLtr: undefined,
+          scheduledPriceFrom: undefined,
+        },
+        milkFields
+      );
+      await updateCustomer(updated);
+      onUpdated(updated);
+      setScheduleChange(false);
+      toast({
+        title: t("price.saved"),
+        description: t("price.savedNow"),
+      });
+    } catch {
+      toast({
+        title: t("price.error"),
+        description: t("price.errorSave"),
+        variant: "destructive",
+      });
+    }
+  };
+
+  const clearScheduledPrice = async () => {
+    try {
+      const updated = {
+        ...customer,
+        scheduledPricePerLtr: undefined,
+        scheduledPriceFrom: undefined,
+      };
+      await updateCustomer(updated);
+      onUpdated(updated);
+      setScheduleChange(false);
+      toast({
+        title: t("price.saved"),
+        description: t("price.clearedSchedule"),
+      });
+    } catch {
+      toast({
+        title: t("price.error"),
+        description: t("price.errorSave"),
+        variant: "destructive",
+      });
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -250,6 +322,17 @@ const EditCustomerDialog = ({
                   setMilkFields((s) => ({ ...s, pricePerLtr: e.target.value }))
                 }
               />
+              <p className="text-xs text-muted-foreground">{t("price.currentBillHint")}</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="secondary" size="sm" onClick={applyPriceNow}>
+                {t("price.applyNow")}
+              </Button>
+              {hasUpcomingPriceChange(customer) && (
+                <Button type="button" variant="outline" size="sm" onClick={clearScheduledPrice}>
+                  {t("price.clearSchedule")}
+                </Button>
+              )}
             </div>
             <div className="flex items-start gap-3">
               <Checkbox

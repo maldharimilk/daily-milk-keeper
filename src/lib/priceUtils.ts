@@ -7,6 +7,22 @@ export const getFirstDayOfNextMonth = (): string => {
   return format(new Date(now.getFullYear(), now.getMonth() + 1, 1), "yyyy-MM-dd");
 };
 
+/** First day of a calendar month (month 0–11). */
+export const getFirstDayOfMonth = (year: number, month: number): string =>
+  format(new Date(year, month, 1), "yyyy-MM-dd");
+
+/** Parse `<input type="month">` value `YYYY-MM` to first-day date string. */
+export const monthInputToFirstDay = (ym: string): string | null => {
+  if (!/^\d{4}-\d{2}$/.test(ym)) return null;
+  const [y, m] = ym.split("-").map(Number);
+  if (m < 1 || m > 12) return null;
+  return getFirstDayOfMonth(y, m - 1);
+};
+
+/** Price used for new entries / display today. */
+export const getCurrentCustomerPrice = (customer: Customer): number =>
+  getCustomerPriceForDate(customer, format(new Date(), "yyyy-MM-dd"));
+
 /** Price per liter for a specific calendar month (respects scheduled price from date). */
 export const getCustomerPriceForMonth = (
   customer: Customer,
@@ -41,7 +57,10 @@ export const getCustomerPriceForDate = (
   );
 };
 
-/** If scheduled date has passed, move scheduled price to current (returns updated customer). */
+/**
+ * Optional: promote scheduled price into pricePerLtr (clears schedule).
+ * Not run automatically — auto-apply breaks past-month bills (e.g. May at ₹70 when June went to ₹72).
+ */
 export const applyDueScheduledPrice = (customer: Customer): Customer => {
   if (
     customer.scheduledPricePerLtr == null ||
