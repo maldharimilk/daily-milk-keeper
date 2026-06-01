@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from "react";
 import { format } from "date-fns";
 import DateInputField from "@/components/DateInputField";
 import { parseLocalDate } from "@/lib/dateDisplay";
-import { CalendarDays, Save, Droplets, Users, Search, X, Sun, Moon, Sunrise } from "lucide-react";
+import { CalendarDays, Save, Droplets, Users, Search, X, Moon, Sunrise } from "lucide-react";
 import Header from "@/components/Header";
 import DailyEntryRow from "@/components/DailyEntryRow";
 import DualMilkEntryRow from "@/components/DualMilkEntryRow";
@@ -231,15 +231,11 @@ const Index = () => {
       all: customers.length,
       morning: 0,
       evening: 0,
-      morning_only: 0,
-      evening_only: 0,
       both: 0,
     };
     customers.forEach((c) => {
       if (matchesEntryTimeFilter(c, "morning")) counts.morning++;
       if (matchesEntryTimeFilter(c, "evening")) counts.evening++;
-      if (matchesEntryTimeFilter(c, "morning_only")) counts.morning_only++;
-      if (matchesEntryTimeFilter(c, "evening_only")) counts.evening_only++;
       if (matchesEntryTimeFilter(c, "both")) counts.both++;
     });
     return counts;
@@ -386,36 +382,14 @@ const Index = () => {
                 <Users className="h-4 w-4" />
                 {t("entry.filterAll")} ({scheduleCounts.all})
               </Button>
-            </div>
-            <div className="flex flex-wrap gap-2">
               <Button
                 type="button"
-                variant={timeFilter === "morning_only" ? "secondary" : "ghost"}
+                variant={timeFilter === "both" ? "default" : "outline"}
                 size="sm"
-                className="h-8 text-xs"
-                onClick={() => setTimeFilter("morning_only")}
-              >
-                <Sun className="h-3.5 w-3.5 mr-1" />
-                {t("entry.filterMorningOnly")} ({scheduleCounts.morning_only})
-              </Button>
-              <Button
-                type="button"
-                variant={timeFilter === "both" ? "secondary" : "ghost"}
-                size="sm"
-                className="h-8 text-xs"
+                className="gap-1.5 h-9 sm:h-10"
                 onClick={() => setTimeFilter("both")}
               >
                 {t("entry.filterBoth")} ({scheduleCounts.both})
-              </Button>
-              <Button
-                type="button"
-                variant={timeFilter === "evening_only" ? "secondary" : "ghost"}
-                size="sm"
-                className="h-8 text-xs"
-                onClick={() => setTimeFilter("evening_only")}
-              >
-                <Moon className="h-3.5 w-3.5 mr-1" />
-                {t("entry.filterEveningOnly")} ({scheduleCounts.evening_only})
               </Button>
             </div>
             {timeFilter !== "all" && (

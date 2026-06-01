@@ -4,7 +4,7 @@ import { getCustomerPriceForDate } from "@/lib/priceUtils";
 export type MilkMode = "standard" | "cow_buffalo";
 
 /** Filter daily entry list by customer default morning/evening milk */
-export type EntryTimeFilter = "all" | "morning" | "evening" | "morning_only" | "evening_only" | "both";
+export type EntryTimeFilter = "all" | "morning" | "evening" | "both";
 
 export const customerDefaultMorningLtr = (customer: Customer): number => {
   if (isDualMilkCustomer(customer)) {
@@ -24,8 +24,8 @@ export const customerDefaultEveningLtr = (customer: Customer): number => {
 export type EntrySaveScope = "morning" | "evening" | "full";
 
 export const entrySaveScopeFromFilter = (filter: EntryTimeFilter): EntrySaveScope => {
-  if (filter === "morning" || filter === "morning_only") return "morning";
-  if (filter === "evening" || filter === "evening_only") return "evening";
+  if (filter === "morning") return "morning";
+  if (filter === "evening") return "evening";
   return "full";
 };
 
@@ -53,10 +53,6 @@ export const matchesEntryTimeFilter = (
       return morning > 0;
     case "evening":
       return evening > 0;
-    case "morning_only":
-      return morning > 0 && evening === 0;
-    case "evening_only":
-      return evening > 0 && morning === 0;
     case "both":
       return morning > 0 && evening > 0;
     default:
