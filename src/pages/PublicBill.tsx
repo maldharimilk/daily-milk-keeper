@@ -109,72 +109,45 @@ const PublicBill = () => {
       setLoading(true);
       setError(null);
 
-      // Fetch customer by view_token
-      const { data: customerData, error: customerError } = await supabase
-        .from("customers")
-        .select("*")
-        .eq("view_token", token)
-        .single();
+      const year = currentDate.getFullYear();
+      const month = currentDate.getMonth();
+      const { start: monthStart, end: monthEnd } = monthDateRange(year, month);
 
-      if (customerError || !customerData) {
+      const { data: billPayload, error: rpcError } = await supabase.rpc("get_public_bill", {
+        p_view_token: token,
+        p_month_start: monthStart,
+        p_month_end: monthEnd,
+      });
+
+      if (rpcError || !billPayload?.customer) {
         setError("Invalid or expired link");
         setLoading(false);
         return;
       }
 
+      const customerData = billPayload.customer as Record<string, unknown>;
+
       setCustomer({
-        id: customerData.id,
-        name: customerData.name,
-        phone: customerData.phone,
-        address: customerData.address,
-        price_per_ltr: customerData.price_per_ltr || 60,
-        scheduled_price_per_ltr: (customerData as any).scheduled_price_per_ltr ?? undefined,
-        scheduled_price_from: (customerData as any).scheduled_price_from ?? undefined,
+        id: String(customerData.id),
+        name: String(customerData.name ?? ""),
+        phone: String(customerData.phone ?? ""),
+        address: String(customerData.address ?? ""),
+        price_per_ltr: Number(customerData.price_per_ltr) || 60,
+        scheduled_price_per_ltr:
+          customerData.scheduled_price_per_ltr != null
+            ? Number(customerData.scheduled_price_per_ltr)
+            : undefined,
+        scheduled_price_from: (customerData.scheduled_price_from as string) || undefined,
       });
 
-      const year = currentDate.getFullYear();
-      const month = currentDate.getMonth();
-      const { start: monthStart, end: monthEnd } = monthDateRange(year, month);
+      const entriesData = (billPayload.entries as DailyEntry[] | null) ?? [];
+      setEntries(entriesData.filter((e) => dateBelongsToMonth(e.date, year, month)));
 
-      const { data: entriesData, error: entriesError } = await supabase
-        .from("daily_entries")
-        .select("*")
-        .eq("customer_id", customerData.id)
-        .gte("date", monthStart)
-        .lte("date", monthEnd)
-        .order("date", { ascending: true });
+      const paymentsData = (billPayload.payments as Payment[] | null) ?? [];
+      setPayments(paymentsData);
 
-      if (!entriesError && entriesData) {
-        setEntries(
-          entriesData.filter((e) => dateBelongsToMonth(e.date, year, month))
-        );
-      }
-
-      // Fetch all payments (for calculating total paid)
-      const { data: paymentsData, error: paymentsError } = await supabase
-        .from("payments")
-        .select("*")
-        .eq("customer_id", customerData.id)
-        .order("date", { ascending: false });
-
-      if (!paymentsError && paymentsData) {
-        setPayments(paymentsData);
-      }
-
-      // Fetch bill items for current month
-      const { data: billItemsData, error: billItemsError } = await supabase
-        .from("bill_items")
-        .select("*")
-        .eq("customer_id", customerData.id)
-        .gte("date", monthStart)
-        .lte("date", monthEnd)
-        .order("date", { ascending: true });
-
-      if (!billItemsError && billItemsData) {
-        setBillItems(
-          billItemsData.filter((item) => dateBelongsToMonth(item.date, year, month))
-        );
-      }
+      const billItemsData = (billPayload.bill_items as BillItem[] | null) ?? [];
+      setBillItems(billItemsData.filter((item) => dateBelongsToMonth(item.date, year, month)));
 
       setLoading(false);
     } catch (err: any) {

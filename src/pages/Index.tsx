@@ -35,6 +35,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { Loader2 } from "lucide-react";
 import { formatNumber, formatDecimal } from "@/lib/numberUtils";
 import { translateMonthName } from "@/lib/dayUtils";
+import { compareCustomersByOrder } from "@/lib/customerOrderUtils";
 import { Link } from "react-router-dom";
 
 const Index = () => {
@@ -94,10 +95,11 @@ const Index = () => {
 
     // Show cached customers immediately so the page is not blank while Supabase loads
     if (cached.length > 0) {
-      setCustomers(cached);
+      const sortedCached = [...cached].sort(compareCustomersByOrder);
+      setCustomers(sortedCached);
       try {
         const existingEntries = await getEntriesByDate(selectedDate);
-        setEntries(buildFormEntries(cached, existingEntries));
+        setEntries(buildFormEntries(sortedCached, existingEntries));
       } catch {
         setEntries(buildFormEntries(cached, []));
       }
@@ -113,8 +115,9 @@ const Index = () => {
       }
 
       const existingEntries = await getEntriesByDate(selectedDate);
-      setCustomers(allCustomers);
-      setEntries(buildFormEntries(allCustomers, existingEntries));
+      const sortedCustomers = [...allCustomers].sort(compareCustomersByOrder);
+      setCustomers(sortedCustomers);
+      setEntries(buildFormEntries(sortedCustomers, existingEntries));
 
       // Full sync in background — do not block the daily entry UI
       syncAllUserDataToSupabase().catch(console.error);

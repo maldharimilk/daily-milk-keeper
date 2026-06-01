@@ -1,5 +1,10 @@
 import { Customer, DailyEntry, Payment, BillItem, DairyPurchase } from "@/types/milk";
 import { applyDueScheduledPrice, getCustomerPriceForMonth } from "@/lib/priceUtils";
+import {
+  compactCustomerOrders,
+  hasDuplicateOrGappedOrders,
+  moveCustomerToOrder,
+} from "@/lib/customerOrderUtils";
 import { supabaseUserService, supabaseCustomerService, supabaseEntryService, supabasePaymentService, supabaseBillItemService, supabaseDairyPurchaseService } from "./supabaseService";
 
 // Helper to get current user ID (re-export from supabaseService for use in storage.ts)
@@ -238,6 +243,14 @@ const doSyncLocalCustomersToSupabase = async (): Promise<Customer[]> => {
   }
 
   supabaseCustomers = await applyDueScheduledPricesOnCustomers(supabaseCustomers);
+  if (hasDuplicateOrGappedOrders(supabaseCustomers)) {
+    supabaseCustomers = compactCustomerOrders(supabaseCustomers);
+    await Promise.all(
+      supabaseCustomers
+        .filter((c) => c.order != null)
+        .map((c) => supabaseCustomerService.saveCustomer(c))
+    ).catch((err) => console.warn("compactCustomerOrders sync:", err));
+  }
   const supabaseIds = new Set(supabaseCustomers.map((c) => c.id));
 
   const missingOnServer = localCustomers.filter((c) => !supabaseIds.has(c.id));
@@ -553,26 +566,15 @@ export const addCustomer = async (customer: Customer, position?: number): Promis
     customer.openingBalance = 0;
   }
   
-  // If position is specified, shift existing customers first
   if (position !== undefined && position > 0) {
     const allCustomers = await getCustomersAsync();
-    
-    // Shift all customers with order >= position to order + 1
-    const customersToUpdate = allCustomers
-      .filter(c => c.order && c.order >= position)
-      .map(c => ({ ...c, order: (c.order || 0) + 1 }));
-    
-    // Set the new customer's order
-    customer.order = position;
-    
-    // Save all updated customers (including shifted ones) + new customer
-    const updatedCustomers = [
-      ...allCustomers.filter(c => !c.order || c.order < position),
-      ...customersToUpdate,
-      customer
-    ];
-    
+    const updatedCustomers = moveCustomerToOrder(
+      [...allCustomers, customer],
+      customer.id,
+      position
+    );
     await saveCustomers(updatedCustomers);
+    return;
   } else {
     // No position specified - add at end (highest order + 1, or no order)
     const allCustomers = await getCustomersAsync();
@@ -617,7 +619,25 @@ export const addCustomer = async (customer: Customer, position?: number): Promis
 };
 
 export const updateCustomer = async (customer: Customer): Promise<void> => {
-  // SUPABASE FIRST: Update in Supabase first
+  const allCustomers = await getCustomersAsync();
+  const previous = allCustomers.find((c) => c.id === customer.id);
+  const newOrder = customer.order;
+  const oldOrder = previous?.order;
+
+  const orderChanged =
+    newOrder != null &&
+    newOrder > 0 &&
+    newOrder !== oldOrder;
+
+  if (orderChanged) {
+    const withFields = allCustomers.map((c) =>
+      c.id === customer.id ? { ...customer } : c
+    );
+    const reordered = moveCustomerToOrder(withFields, customer.id, newOrder);
+    await saveCustomers(reordered);
+    return;
+  }
+
   if (isSupabaseConfigured()) {
     try {
       await supabaseCustomerService.saveCustomer(customer);
@@ -626,8 +646,7 @@ export const updateCustomer = async (customer: Customer): Promise<void> => {
       throw error;
     }
   }
-  
-  // Then update local cache
+
   const customers = getCustomers();
   const index = customers.findIndex((c) => c.id === customer.id);
   if (index !== -1) {
@@ -667,12 +686,20 @@ export const deleteCustomer = async (id: string): Promise<void> => {
     }
   }
   
-  // Then update local cache (mark as deleted instead of removing)
   const customers = getCustomers();
-  const updatedCustomers = customers.map((c) => 
+  const markedDeleted = customers.map((c) =>
     c.id === id ? { ...c, deletedAt: new Date().toISOString() } : c
   );
-  localStorage.setItem(CUSTOMERS_KEY, JSON.stringify(updatedCustomers));
+  const compacted = compactCustomerOrders(markedDeleted);
+  if (isSupabaseConfigured()) {
+    const toSave = compacted.filter(
+      (c) => !c.deletedAt && c.order != null
+    );
+    await Promise.all(toSave.map((c) => supabaseCustomerService.saveCustomer(c))).catch(
+      console.error
+    );
+  }
+  localStorage.setItem(CUSTOMERS_KEY, JSON.stringify(compacted));
   
   // CRITICAL: DO NOT delete related entries - soft delete preserves all data
   // Entries remain linked to customer (they're just hidden because customer is soft-deleted)

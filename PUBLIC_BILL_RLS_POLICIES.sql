@@ -1,53 +1,20 @@
--- RLS Policies for Public Bill Viewing
--- Run this SQL in your Supabase SQL Editor
--- This allows customers to view their bills via a unique token WITHOUT login
+-- Remove public (anonymous) direct SELECT on milk tables.
+-- Public bill links use get_public_bill() in PUBLIC_BILL_RPC.sql instead.
+--
+-- Run this AFTER PUBLIC_BILL_RPC.sql.
+-- Safe to run even if you never added the old insecure policies.
 
--- Enable RLS on customers table (if not already enabled)
-ALTER TABLE customers ENABLE ROW LEVEL SECURITY;
-
--- Enable RLS on daily_entries table (if not already enabled)
-ALTER TABLE daily_entries ENABLE ROW LEVEL SECURITY;
-
--- Enable RLS on payments table (if not already enabled)
-ALTER TABLE payments ENABLE ROW LEVEL SECURITY;
-
--- Drop existing public policies if they exist (to avoid conflicts)
 DROP POLICY IF EXISTS "Public read customer via token" ON customers;
 DROP POLICY IF EXISTS "Public read entries via customer" ON daily_entries;
 DROP POLICY IF EXISTS "Public read payments via customer" ON payments;
+DROP POLICY IF EXISTS "Public read bill items via view_token" ON bill_items;
+DROP POLICY IF EXISTS "Public read bill items via customer" ON bill_items;
+DROP POLICY IF EXISTS "Public bill read customer by token header" ON customers;
+DROP POLICY IF EXISTS "Public bill read entries by token header" ON daily_entries;
+DROP POLICY IF EXISTS "Public bill read payments by token header" ON payments;
+DROP POLICY IF EXISTS "Public bill read bill items by token header" ON bill_items;
 
--- Policy: Allow public read access to customers via view_token
--- This is safe because view_token is unique and random
-CREATE POLICY "Public read customer via token"
-ON customers
-FOR SELECT
-USING (view_token IS NOT NULL);
+DROP FUNCTION IF EXISTS public_bill_view_token();
 
--- Policy: Allow public read access to daily_entries for customers with view_token
--- This ensures only entries for customers with a valid view_token can be read
-CREATE POLICY "Public read entries via customer"
-ON daily_entries
-FOR SELECT
-USING (
-  EXISTS (
-    SELECT 1 FROM customers 
-    WHERE customers.id = daily_entries.customer_id 
-    AND customers.view_token IS NOT NULL
-  )
-);
-
--- Policy: Allow public read access to payments for customers with view_token
-CREATE POLICY "Public read payments via customer"
-ON payments
-FOR SELECT
-USING (
-  EXISTS (
-    SELECT 1 FROM customers 
-    WHERE customers.id = payments.customer_id 
-    AND customers.view_token IS NOT NULL
-  )
-);
-
--- IMPORTANT: These policies only allow SELECT (read) operations
--- No INSERT, UPDATE, or DELETE is allowed publicly
--- Only authenticated users (via your app) can modify data
+-- Logged-in suppliers still use their normal RLS policies (user_id = mobile, etc.).
+-- Anonymous users: only EXECUTE on get_public_bill — no table-wide read.

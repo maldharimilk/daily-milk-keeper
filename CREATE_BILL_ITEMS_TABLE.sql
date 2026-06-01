@@ -71,17 +71,7 @@ USING (user_id = auth.jwt() ->> 'phone');
 -- This is the important part for your "Google Doc link"
 -- Customers can ONLY read, no insert/update/delete
 
-CREATE POLICY "Public read bill items via view_token"
-ON bill_items
-FOR SELECT
-USING (
-  EXISTS (
-    SELECT 1
-    FROM customers
-    WHERE customers.id = bill_items.customer_id
-      AND customers.view_token IS NOT NULL
-  )
-);
+-- Use PUBLIC_BILL_RLS_POLICIES.sql for secure token-scoped public read (x-view-token header).
 
 -- ============================================
 -- NOTES:

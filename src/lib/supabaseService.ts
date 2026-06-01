@@ -30,7 +30,7 @@ const getCurrentUserId = (): string | null => {
 };
 
 // Check if Supabase is configured
-const isSupabaseConfigured = (): boolean => {
+export const isSupabaseConfigured = (): boolean => {
   return !!(import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY);
 };
 
@@ -572,6 +572,48 @@ export const supabaseCustomerService = {
     } catch (error) {
       console.error('Error restoring customer:', error);
       return false;
+    }
+  },
+
+  /** Ensure customer has view_token in Supabase so public bill links work. */
+  async ensureViewToken(customerId: string): Promise<string | null> {
+    if (!isSupabaseConfigured()) return null;
+    const userId = getCurrentUserId();
+    if (!userId) return null;
+
+    try {
+      const { data: row, error: fetchError } = await supabase
+        .from('customers')
+        .select('view_token')
+        .eq('id', customerId)
+        .eq('user_id', userId)
+        .maybeSingle();
+
+      if (fetchError) {
+        console.error('ensureViewToken: fetch failed', fetchError);
+        return null;
+      }
+
+      if (row?.view_token) {
+        return row.view_token as string;
+      }
+
+      const token = crypto.randomUUID();
+      const { error: updateError } = await supabase
+        .from('customers')
+        .update({ view_token: token })
+        .eq('id', customerId)
+        .eq('user_id', userId);
+
+      if (updateError) {
+        console.error('ensureViewToken: update failed', updateError);
+        return null;
+      }
+
+      return token;
+    } catch (error) {
+      console.error('ensureViewToken:', error);
+      return null;
     }
   },
 };

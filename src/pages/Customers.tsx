@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Customer } from "@/types/milk";
 import { getCustomersAsync, getDeletedCustomersAsync, deleteCustomer, restoreCustomer } from "@/lib/storage";
+import { compareCustomersByOrder } from "@/lib/customerOrderUtils";
 import { useToast } from "@/hooks/use-toast";
 import { useLanguage } from "@/contexts/LanguageContext";
 import {
@@ -60,16 +61,11 @@ const Customers = () => {
       }
     }
     
-    // Sort by order (customers with order first, then by created_at/deleted_at)
-    const sorted = customers.sort((a, b) => {
+    const sorted = [...customers].sort((a, b) => {
       if (showDeleted && a.deletedAt && b.deletedAt) {
-        // For deleted, sort by deleted_at (most recent first)
         return new Date(b.deletedAt).getTime() - new Date(a.deletedAt).getTime();
       }
-      if (a.order && b.order) return a.order - b.order;
-      if (a.order) return -1;
-      if (b.order) return 1;
-      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      return compareCustomersByOrder(a, b);
     });
     setCustomers(sorted);
   };

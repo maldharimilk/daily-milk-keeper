@@ -29,6 +29,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { Customer, DailyEntry, Payment, BillItem } from "@/types/milk";
 import { getCustomersAsync, getEntriesByCustomerAndMonth, getPaymentsByCustomer, getPaymentsByCustomerAndMonth, getBillItemsByCustomerAndMonth, deleteBillItem, updateCustomer } from "@/lib/storage";
+import { isSupabaseConfigured, supabaseCustomerService } from "@/lib/supabaseService";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { formatNumber, formatDecimal } from "@/lib/numberUtils";
 import { monthToQueryParam, translateMonthName } from "@/lib/dayUtils";
@@ -69,7 +70,12 @@ const CustomerDetail = () => {
     const loadCustomer = async () => {
       const customers = await getCustomersAsync();
       const found = customers.find((c) => c.id === id);
-      if (found) {
+      if (!found) return;
+
+      if (isSupabaseConfigured()) {
+        const viewToken = await supabaseCustomerService.ensureViewToken(found.id);
+        setCustomer(viewToken ? { ...found, viewToken } : found);
+      } else {
         setCustomer(found);
       }
     };

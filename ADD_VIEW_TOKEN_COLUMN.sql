@@ -16,3 +16,6 @@ WHERE view_token IS NULL;
 
 -- Note: For new customers, the view_token will be generated in the application code
 -- when a customer is created.
+--
+-- Revoke a leaked link (old links stop working):
+--   UPDATE customers SET view_token = gen_random_uuid()::text WHERE id = '<customer-id>';

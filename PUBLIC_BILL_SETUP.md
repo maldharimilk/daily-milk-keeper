@@ -1,134 +1,82 @@
 # Public Bill Viewing Setup Guide
 
-## ✅ What You Get
+## What you get
 
-**ONE permanent link per customer** that they can use to view their bill anytime, without login!
+**One permanent link per customer** to view their bill without login.
 
-Example: `https://yourapp.com/view/bill/8f3KxP9QwL`
+Example: `https://www.maldhari.in/view/bill/550e8400-e29b-41d4-a716-446655440000?m=2026-06`
 
-- ✅ No app download needed
-- ✅ No login required
-- ✅ Shows current month automatically
-- ✅ Updates daily as you add entries
-- ✅ Works forever (same link every month)
+- No app download
+- No login
+- Only **that** customer's data (not all customers)
+- Month selector via `?m=YYYY-MM`
 
 ---
 
-## 🚀 Setup Steps
+## Setup (Supabase SQL Editor — run in order)
 
-### Step 1: Add `view_token` Column to Database
+### Step 1: `ADD_VIEW_TOKEN_COLUMN.sql`
 
-1. Go to your **Supabase Dashboard** → **SQL Editor**
-2. Copy and paste the contents of `ADD_VIEW_TOKEN_COLUMN.sql`
-3. Click **Run**
+- Adds `view_token` (UNIQUE)
+- Fills UUID tokens for existing customers
 
-This will:
-- Add `view_token` column to `customers` table
-- Generate tokens for existing customers
-- Create an index for faster lookups
+### Step 2: `PUBLIC_BILL_RPC.sql` (recommended)
 
-### Step 2: Set Up Security (RLS Policies)
+- Creates `get_public_bill(token, month_start, month_end)`
+- **SECURITY DEFINER** — filters strictly by token parameter
+- Does **not** depend on `request.headers` in RLS
 
-1. In **Supabase SQL Editor**, copy and paste the contents of `PUBLIC_BILL_RLS_POLICIES.sql`
-2. Click **Run**
+### Step 3: `PUBLIC_BILL_RLS_POLICIES.sql`
 
-This will:
-- Enable Row Level Security (RLS)
-- Allow public read access via `view_token` only
-- **Block all write operations** (safe!)
+- **Removes** any public `SELECT` on milk tables (including old unsafe policies)
+- Anonymous users only call `get_public_bill`, not `SELECT * FROM customers`
 
-### Step 3: Deploy Your App
-
-The code is already added! Just deploy:
+### Step 4: Deploy app
 
 ```bash
 git push
 ```
 
-Vercel will automatically deploy the changes.
+### Verify
+
+See `VERIFY_PUBLIC_BILL.md` for SQL tests.
 
 ---
 
-## 📱 How to Use
+## Security model
 
-### For You (Milk Supplier):
+| Approach | Status |
+|----------|--------|
+| `view_token IS NOT NULL` (old) | **Unsafe** — exposed all customers |
+| Header `x-view-token` in RLS | Better, but depends on PostgREST injecting headers |
+| **`get_public_bill` RPC** | **Recommended** — token is the secret; function returns one customer only |
 
-1. Go to any customer's detail page
-2. Click **"Copy View Link"** button
-3. Share the link via WhatsApp/SMS
-4. **That's it!** Same link works forever
-
-### For Your Customers:
-
-1. Open the link you sent
-2. See their current month's bill
-3. Use arrow buttons to check previous months
-4. Bookmark the link for easy access
+- Tokens: `gen_random_uuid()` / `crypto.randomUUID()` (128-bit random)
+- **UNIQUE** on `view_token` (Step 1)
+- **Revoke link:** `UPDATE customers SET view_token = gen_random_uuid()::text WHERE id = '...';`
 
 ---
 
-## 🔒 Security Features
+## For you (supplier)
 
-✅ **Read-only access** - Customers can only view, never edit  
-✅ **Unique tokens** - Each customer has a random, unguessable token  
-✅ **RLS policies** - Supabase blocks unauthorized access  
-✅ **No authentication** - No login needed (perfect for village customers)
-
----
-
-## 📋 What Customers See
-
-- Customer name and contact info
-- Current month's daily milk entries
-- Total liters and amount
-- Payments made this month
-- Remaining balance
-- Month selector (to check previous months)
+1. Open customer → **Copy View Link**
+2. Share on WhatsApp
+3. If link leaks → run revoke SQL above → send new link
 
 ---
 
-## 🎯 Key Features
+## Troubleshooting
 
-1. **Auto Current Month** - Shows current month by default
-2. **Month Selector** - Customers can check previous months
-3. **Real-time Updates** - New entries appear automatically
-4. **Mobile Friendly** - Works perfectly on phones
-5. **No Login** - Zero friction for customers
+### "Invalid link"
 
----
+- Run Steps 1–3 in order
+- Customer must have `view_token` in Supabase (open customer in app once to auto-create)
+- Deploy latest app (uses RPC)
 
-## ⚠️ Important Notes
+### Customer sees no entries
 
-- **One link per customer** - Don't create monthly links
-- **Token never changes** - Same link works forever
-- **Bill items** (ghee, etc.) are currently only visible in your admin view
-- **Payments** are shown for reference
+- Entries must exist in `daily_entries` for that customer in Supabase
 
 ---
 
-## 🐛 Troubleshooting
-
-### "Invalid link" error?
-- Make sure you ran `ADD_VIEW_TOKEN_COLUMN.sql`
-- Check if customer has a `view_token` in database
-
-### Link not working?
-- Verify RLS policies are set up (`PUBLIC_BILL_RLS_POLICIES.sql`)
-- Check Supabase logs for errors
-
-### Customer can't see data?
-- Ensure customer has entries in `daily_entries` table
-- Check that `view_token` matches in the URL
-
----
-
-## 📞 Support
-
-If you need help, check:
-1. Supabase SQL Editor for any errors
-2. Browser console for frontend errors
-3. Vercel deployment logs
-
----
-
-**That's it! Your customers can now view their bills 24/7 without any hassle! 🎉**
+**Do not run old public policies that allow `view_token IS NOT NULL` for anonymous SELECT.**
