@@ -1,13 +1,13 @@
 /** Active brands in Add Dairy Purchase (display order). */
 export const DAIRY_BRANDS = [
   "tabelethi",
-  "cow",
-  "vadharo",
   "amul_gold",
   "tabelo_2",
   "amul_gold_2",
   "mother_dairy",
   "vijay_dairy",
+  "cow",
+  "vadharo",
   "other",
 ] as const;
 
