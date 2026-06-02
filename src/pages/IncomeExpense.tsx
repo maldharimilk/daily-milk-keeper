@@ -67,6 +67,8 @@ const expenseCategories = [
   { value: "deposits", label: "Deposits" },
   { value: "rent", label: "Rent" },
   { value: "maldhor", label: "Maldhor" },
+  { value: "cow", label: "Cow" },
+  { value: "vadharo", label: "Vadharo" },
   { value: "doctor", label: "Doctor" },
   { value: "petrol", label: "Petrol" },
   { value: "majuri", label: "Majuri" },

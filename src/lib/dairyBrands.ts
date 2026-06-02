@@ -19,7 +19,7 @@ export const DEFAULT_DAIRY_BRAND: DairyBrand = "tabelethi";
 
 /** Default ₹/L when adding a dairy purchase (by brand). */
 export const DAIRY_BRAND_DEFAULT_PRICES: Partial<Record<DairyBrand, number>> = {
-  tabelethi: 68,
+  tabelethi: 70,
   amul_gold: 72,
   amul_gold_2: 72,
 };

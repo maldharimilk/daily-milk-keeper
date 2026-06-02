@@ -28,7 +28,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { Customer, DailyEntry, Payment, BillItem } from "@/types/milk";
-import { getCustomersAsync, getEntriesByCustomerAndMonth, getPaymentsByCustomer, getPaymentsByCustomerAndMonth, getBillItemsByCustomerAndMonth, deleteBillItem, updateCustomer } from "@/lib/storage";
+import { getCustomersAsync, getEntriesByCustomerAndMonth, getPaymentsByCustomer, getPaymentsByCustomerAndMonth, getBillItemsByCustomerAndMonth, deleteBillItem, deletePayment, updateCustomer } from "@/lib/storage";
 import { isSupabaseConfigured, supabaseCustomerService } from "@/lib/supabaseService";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { formatNumber, formatDecimal } from "@/lib/numberUtils";
@@ -174,7 +174,7 @@ const CustomerDetail = () => {
         totalPaid,
         remainingAmount,
         jamaAmount,
-        previousBalance,
+        previousBalance: carryForwardForPdf,
         previousJama,
         language,
         t,
@@ -259,6 +259,10 @@ const CustomerDetail = () => {
   
   const remainingAmount = Math.max(0, totalAmount - totalPaid);
   const jamaAmount = Math.max(0, totalPaid - totalAmount);
+  const carryForwardForPdf = Math.max(
+    0,
+    previousBalance + (isFirstMonth ? openingBalance : 0) - previousJama
+  );
 
   const handleDeleteBillItem = async (itemId: string) => {
     if (confirm(t("billItem.confirmDelete") || "Are you sure you want to delete this item?")) {
@@ -277,6 +281,25 @@ const CustomerDetail = () => {
           variant: "destructive",
         });
       }
+    }
+  };
+
+  const handleDeletePayment = async (paymentId: string) => {
+    if (!confirm(t("payment.confirmDelete") || "Delete this payment entry?")) return;
+    try {
+      await deletePayment(paymentId);
+      await loadData();
+      toast({
+        title: t("payment.deleted"),
+        description: t("payment.deletedDesc"),
+      });
+    } catch (error) {
+      console.error("Error deleting payment:", error);
+      toast({
+        title: t("payment.error"),
+        description: t("payment.errorDelete") || "Failed to delete payment. Please try again.",
+        variant: "destructive",
+      });
     }
   };
 
@@ -303,7 +326,7 @@ const CustomerDetail = () => {
         totalPaid,
         remainingAmount,
         jamaAmount,
-        previousBalance,
+        previousBalance: carryForwardForPdf,
         previousJama,
         language,
         t,
@@ -721,6 +744,45 @@ const CustomerDetail = () => {
                     </p>
                   </div>
                 </div>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
+        {/* Payment History (current month) */}
+        {currentMonthPayments.length > 0 && (
+          <Card className="mb-4 sm:mb-6">
+            <CardHeader className="pb-3 px-4 sm:px-6 pt-4 sm:pt-6">
+              <CardTitle className="font-heading text-base sm:text-lg">
+                {t("billing.paymentHistory")}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-2 sm:p-6">
+              <div className="space-y-2">
+                {currentMonthPayments.map((payment) => (
+                  <div
+                    key={payment.id}
+                    className="flex items-center justify-between p-3 sm:p-4 border rounded-lg hover:bg-accent/50 transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-semibold text-sm sm:text-base">
+                        ₹{formatNumber(payment.amount, language)}
+                      </p>
+                      <p className="text-xs sm:text-sm text-muted-foreground">
+                        {format(new Date(payment.date + "T12:00:00"), "dd MMM yyyy")}
+                        {payment.note ? ` • ${payment.note}` : ""}
+                      </p>
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => handleDeletePayment(payment.id)}
+                      className="h-8 w-8 sm:h-9 sm:w-9 text-destructive hover:text-destructive hover:bg-destructive/10"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  </div>
+                ))}
               </div>
             </CardContent>
           </Card>
