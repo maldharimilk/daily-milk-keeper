@@ -957,7 +957,14 @@ export const saveDailyEntries = async (date: string, entries: DailyEntry[]): Pro
 
 export const getPayments = (): Payment[] => {
   const data = localStorage.getItem(PAYMENTS_KEY);
-  return data ? JSON.parse(data) : [];
+  const raw = data ? (JSON.parse(data) as Payment[]) : [];
+  // Guard against accidental duplicate cache rows (same payment id).
+  const seen = new Set<string>();
+  return raw.filter((p) => {
+    if (!p?.id || seen.has(p.id)) return false;
+    seen.add(p.id);
+    return true;
+  });
 };
 
 export const getPaymentsAsync = async (): Promise<Payment[]> => {
@@ -976,10 +983,19 @@ export const getPaymentsAsync = async (): Promise<Payment[]> => {
 };
 
 export const savePayments = async (payments: Payment[]): Promise<void> => {
+  const deduped = (() => {
+    const seen = new Set<string>();
+    return payments.filter((p) => {
+      if (!p?.id || seen.has(p.id)) return false;
+      seen.add(p.id);
+      return true;
+    });
+  })();
+
   // SUPABASE FIRST: Save to Supabase first, await completion
   if (isSupabaseConfigured()) {
     try {
-      await Promise.all(payments.map(p => supabasePaymentService.savePayment(p)));
+      await Promise.all(deduped.map(p => supabasePaymentService.savePayment(p)));
     } catch (error) {
       console.error("Error saving payments to Supabase:", error);
       throw error; // Don't continue if Supabase save fails
@@ -987,7 +1003,7 @@ export const savePayments = async (payments: Payment[]): Promise<void> => {
   }
   
   // Then cache in localStorage
-  localStorage.setItem(PAYMENTS_KEY, JSON.stringify(payments));
+  localStorage.setItem(PAYMENTS_KEY, JSON.stringify(deduped));
 };
 
 export const addPayment = async (payment: Payment): Promise<void> => {
@@ -1002,9 +1018,11 @@ export const addPayment = async (payment: Payment): Promise<void> => {
     }
   }
   
-  // Then update local cache
+  // Then update local cache (avoid duplicate push if it already exists after sync)
   const payments = await getPaymentsAsync();
-  payments.push(payment);
+  if (!payments.some((p) => p.id === payment.id)) {
+    payments.push(payment);
+  }
   await savePayments(payments);
 };
 
@@ -1033,7 +1051,10 @@ export const deletePayment = async (id: string): Promise<void> => {
   // SUPABASE FIRST: Delete from Supabase first
   if (isSupabaseConfigured()) {
     try {
-      await supabasePaymentService.deletePayment(id);
+      const ok = await supabasePaymentService.deletePayment(id);
+      if (!ok) {
+        throw new Error("Server delete failed");
+      }
     } catch (error) {
       console.error("Error deleting payment from Supabase:", error);
       throw error;
