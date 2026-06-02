@@ -1,6 +1,8 @@
 /** Active brands in Add Dairy Purchase (display order). */
 export const DAIRY_BRANDS = [
   "tabelethi",
+  "cow",
+  "vadharo",
   "amul_gold",
   "tabelo_2",
   "amul_gold_2",
@@ -10,7 +12,7 @@ export const DAIRY_BRANDS = [
 ] as const;
 
 /** Old DB values — still shown in lists if present, not in add form. */
-export const LEGACY_DAIRY_BRANDS = ["taza", "cow"] as const;
+export const LEGACY_DAIRY_BRANDS = ["taza"] as const;
 
 export type DairyBrand = (typeof DAIRY_BRANDS)[number];
 export type DairyBrandKey = DairyBrand | (typeof LEGACY_DAIRY_BRANDS)[number];

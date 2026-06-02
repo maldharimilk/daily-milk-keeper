@@ -1061,8 +1061,10 @@ export const deletePayment = async (id: string): Promise<void> => {
     }
   }
   
-  // Then update local cache
-  const payments = await getPaymentsAsync();
+  // Then update local cache.
+  // IMPORTANT: use local cache directly (not getPaymentsAsync), otherwise sync may
+  // immediately re-upload the just-deleted payment back to Supabase.
+  const payments = getPayments();
   const filtered = payments.filter((p) => p.id !== id);
   await savePayments(filtered);
 };
