@@ -109,6 +109,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       .from('users')
       .update({
         password_hash: pinHash,
+        pin: null,
         updated_at: new Date().toISOString(),
       })
       .eq('mobile', cleanedMobile);
@@ -116,6 +117,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (updateError) {
       console.error('Error resetting PIN:', updateError);
       return res.status(500).json({ error: 'Failed to reset PIN' });
+    }
+
+    const { data: verifyUser, error: verifyError } = await supabase
+      .from('users')
+      .select('id, password_hash')
+      .eq('mobile', cleanedMobile)
+      .single();
+
+    if (verifyError || verifyUser?.password_hash !== pinHash) {
+      console.error('PIN reset verification failed:', verifyError);
+      return res.status(500).json({ error: 'PIN was not saved properly. Please try again.' });
     }
 
     return res.status(200).json({ 

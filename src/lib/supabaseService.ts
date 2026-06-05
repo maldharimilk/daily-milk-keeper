@@ -155,9 +155,7 @@ export const supabaseUserService = {
         subscriptionPlan: data.subscription_plan || undefined,
         subscriptionExpiry: data.subscription_expiry || undefined,
         subscriptionStartDate: data.subscription_start_date || undefined,
-        passwordHash: (data as any).password_hash || undefined,
         authProvider: (data as any).auth_provider || undefined,
-        // Note: delivery_access_token removed - we use delivery_access table instead
       };
     } catch (error) {
       console.error('Error fetching user:', error);
@@ -169,21 +167,16 @@ export const supabaseUserService = {
     if (!isSupabaseConfigured()) return false;
 
     try {
-      // CRITICAL FIX: Preserve ALL existing fields if not provided to prevent data loss
-      // This prevents clearing password_hash, business_name, upi_id when updating user data
-      // Fetch existing values first if not provided
-      // Use .maybeSingle() instead of .single() to handle case where user doesn't exist yet
       const { data: existingUser, error: fetchError } = await supabase
         .from('users')
-        .select('password_hash, business_name, upi_id, upi_qr_image, dairy_brand_default_prices')
+        .select('business_name, upi_id, upi_qr_image, dairy_brand_default_prices')
         .eq('mobile', user.mobile)
         .maybeSingle();
-      
-      // If fetch error (not just "no rows"), log it but continue
+
       if (fetchError && fetchError.code !== 'PGRST116') {
         console.warn('Error fetching existing user for preservation:', fetchError);
       }
-      
+
       const updateData: any = {
         mobile: user.mobile,
         email: user.email || null,
@@ -195,35 +188,21 @@ export const supabaseUserService = {
         subscription_expiry: user.subscriptionExpiry || null,
         subscription_start_date: user.subscriptionStartDate || null,
         auth_provider: user.authProvider || null,
-        // Note: delivery_access_token removed - we use delivery_access table instead
         updated_at: new Date().toISOString(),
       };
-      
-      // CRITICAL: Only update password_hash if explicitly provided (not undefined AND not empty string)
-      // Empty string means "don't store locally for security" - we should NOT update the database
-      // Otherwise preserve existing value to prevent clearing PIN
-      if (user.passwordHash !== undefined && user.passwordHash !== '') {
-        // Only update if a non-empty hash is provided
-        updateData.password_hash = user.passwordHash;
-      } else if (existingUser?.password_hash) {
-        // Preserve existing hash if not provided or if empty string (security measure)
-        updateData.password_hash = existingUser.password_hash;
-      }
-      
-      // CRITICAL: Only update business_name if explicitly provided (not undefined)
-      // Otherwise preserve existing value to prevent clearing business name
+
+      // PIN (password_hash) is never written from the client — only server APIs update it.
+
       if (user.businessName !== undefined) {
         updateData.business_name = user.businessName || null;
       } else if (existingUser?.business_name) {
-        updateData.business_name = existingUser.business_name; // Preserve existing
+        updateData.business_name = existingUser.business_name;
       }
-      
-      // CRITICAL: Only update upi_id if explicitly provided (not undefined)
-      // Otherwise preserve existing value to prevent clearing UPI ID
+
       if (user.upiId !== undefined) {
         updateData.upi_id = user.upiId || null;
       } else if (existingUser?.upi_id) {
-        updateData.upi_id = existingUser.upi_id; // Preserve existing
+        updateData.upi_id = existingUser.upi_id;
       }
 
       if (user.upiQrImage !== undefined) {
@@ -237,7 +216,7 @@ export const supabaseUserService = {
       } else if (existingUser?.dairy_brand_default_prices) {
         updateData.dairy_brand_default_prices = existingUser.dairy_brand_default_prices;
       }
-      
+
       const { error } = await supabase
         .from('users')
         .upsert(updateData, {
@@ -245,20 +224,16 @@ export const supabaseUserService = {
         });
 
       if (error) {
-        // CRITICAL FIX: Don't throw - log and return false
-        // This allows the app to continue with localStorage even if Supabase fails
         console.error('Error saving user to Supabase:', error);
         console.warn('User data will be saved to localStorage only. Supabase save failed:', error.message);
-        return false; // Return false instead of throwing
+        return false;
       }
 
       return true;
     } catch (error: any) {
-      // CRITICAL FIX: Don't throw - log and return false
-      // This prevents breaking the app when Supabase is unavailable
       console.error('Error saving user:', error);
       console.warn('User data will be saved to localStorage only. Supabase error:', error.message);
-      return false; // Return false instead of throwing
+      return false;
     }
   },
 

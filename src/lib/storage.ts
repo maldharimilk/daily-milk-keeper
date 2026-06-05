@@ -78,6 +78,7 @@ export const getUser = (): User | null => {
   if (user.mobile) {
     user.mobile = normalizeMobile(user.mobile);
   }
+  delete user.passwordHash;
   return user;
 };
 
@@ -124,8 +125,9 @@ export const saveUser = async (user: User): Promise<void> => {
   }
   
   // ALWAYS save to localStorage (even if Supabase fails)
-  // This ensures data is never lost
-  localStorage.setItem(USER_KEY, JSON.stringify(user));
+  // Never store PIN hash on device — login always checks server
+  const { passwordHash: _omit, ...safeUser } = user;
+  localStorage.setItem(USER_KEY, JSON.stringify(safeUser));
 };
 
 export const saveUserAsync = async (user: User): Promise<void> => {
@@ -181,43 +183,17 @@ export const userExists = async (mobile: string): Promise<boolean> => {
 };
 
 export const verifyPassword = async (mobile: string, password: string): Promise<boolean> => {
-  // SUPABASE FIRST: Get user from Supabase
-  let user: User | null = null;
-  
-  if (isSupabaseConfigured()) {
-    user = await supabaseUserService.getUser(mobile);
-  }
-  
-  // Fallback to localStorage
-  if (!user) {
-    const data = localStorage.getItem(USER_KEY);
-    if (data) {
-      try {
-        const localUser = JSON.parse(data);
-        if (localUser.mobile === mobile) {
-          user = localUser;
-        }
-      } catch (e) {
-        console.error("Error parsing localStorage user:", e);
-        return false;
-      }
-    }
-  }
-  
-  if (!user || user.mobile !== mobile || !user.passwordHash) {
+  try {
+    const response = await fetch('/api/login-with-pin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mobile: mobile.replace(/\D/g, ""), pin: password }),
+    });
+    const data = await response.json();
+    return response.ok && data.success === true;
+  } catch {
     return false;
   }
-  
-  const inputHash = await hashPassword(password);
-  return user.passwordHash === inputHash;
-};
-
-const hashPassword = async (password: string): Promise<string> => {
-  const encoder = new TextEncoder();
-  const data = encoder.encode(password);
-  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
-  const hashArray = Array.from(new Uint8Array(hashBuffer));
-  return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
 };
 
 // ============================================

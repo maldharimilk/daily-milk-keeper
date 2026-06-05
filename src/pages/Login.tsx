@@ -299,8 +299,11 @@ const Login = () => {
       const data = await response.json();
 
       if (!response.ok || !data.success) {
-        throw new Error(data.error || 'Registration failed');
+        throw new Error(data.error || (isResettingPin ? 'PIN reset failed' : 'Registration failed'));
       }
+
+      const wasReset = isResettingPin;
+      setIsResettingPin(false);
 
       // Create user object for local storage (without passwordHash for security)
       const newUser = {
@@ -321,8 +324,10 @@ const Login = () => {
       
       setIsLoading(false);
       toast({
-        title: t("login.success"),
-        description: `Registration successful! Next time, just enter mobile number and PIN to login.`,
+        title: wasReset ? t("login.pinResetSuccess") : t("login.success"),
+        description: wasReset
+          ? t("login.pinResetSuccessDesc")
+          : `Registration successful! Next time, just enter mobile number and PIN to login.`,
       });
       navigate("/dashboard", { replace: true });
     } catch (error: any) {
