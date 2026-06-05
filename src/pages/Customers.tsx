@@ -12,6 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Customer } from "@/types/milk";
 import { getCustomersAsync, getDeletedCustomersAsync, deleteCustomer, restoreCustomer } from "@/lib/storage";
 import { compareCustomersByOrder } from "@/lib/customerOrderUtils";
+import { isDualMilkCustomer } from "@/lib/dualMilkUtils";
 import { useToast } from "@/hooks/use-toast";
 import { useLanguage } from "@/contexts/LanguageContext";
 import {
@@ -153,11 +154,11 @@ const Customers = () => {
               {t("customers.subtitle")}
             </p>
           </div>
-          <div className="flex flex-shrink-0 gap-2">
+          <div className="flex flex-shrink-0 flex-wrap gap-2 justify-end">
             <Button
               variant={showDeleted ? "default" : "outline"}
               onClick={() => setShowDeleted(!showDeleted)}
-              className="flex items-center gap-2"
+              className="flex items-center gap-2 shrink-0"
             >
               {showDeleted ? (
                 <>
@@ -172,20 +173,17 @@ const Customers = () => {
               )}
             </Button>
             {!showDeleted && (
-              <>
-                <BulkPriceIncreaseDialog
-                  customers={customers}
-                  onUpdated={loadCustomers}
-                />
-                <BulkClearScheduledPriceDialog
-                  customers={customers}
-                  onUpdated={loadCustomers}
-                />
-                <AddCustomerDialog onCustomerAdded={loadCustomers} />
-              </>
+              <AddCustomerDialog onCustomerAdded={loadCustomers} />
             )}
           </div>
         </div>
+
+        {!showDeleted && customers.some((c) => !isDualMilkCustomer(c)) && (
+          <div className="mb-4 flex flex-wrap gap-2">
+            <BulkPriceIncreaseDialog customers={customers} onUpdated={loadCustomers} />
+            <BulkClearScheduledPriceDialog customers={customers} onUpdated={loadCustomers} />
+          </div>
+        )}
 
         {customers.length > 0 && (
           <div className="mb-4 sm:mb-6">
