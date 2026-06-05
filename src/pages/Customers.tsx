@@ -4,6 +4,7 @@ import Header from "@/components/Header";
 import CustomerCard from "@/components/CustomerCard";
 import AddCustomerDialog from "@/components/AddCustomerDialog";
 import BulkPriceIncreaseDialog from "@/components/BulkPriceIncreaseDialog";
+import BulkClearScheduledPriceDialog from "@/components/BulkClearScheduledPriceDialog";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -173,6 +174,10 @@ const Customers = () => {
             {!showDeleted && (
               <>
                 <BulkPriceIncreaseDialog
+                  customers={customers}
+                  onUpdated={loadCustomers}
+                />
+                <BulkClearScheduledPriceDialog
                   customers={customers}
                   onUpdated={loadCustomers}
                 />
