@@ -52,15 +52,18 @@ import { translateMonthName } from "@/lib/dayUtils";
 import { computeEntryDayAmount, normalizeEntry } from "@/lib/dualMilkUtils";
 import { generateDairyBrandBillPDF } from "@/lib/dairyBillPdfGenerator";
 import { generateOtherExpenseCategoryBillPDF } from "@/lib/otherExpenseBillPdfGenerator";
-import { getUser, getEntriesAsync, getCustomersAsync, getDairyPurchasesAsync, addDairyPurchase, updateDairyPurchase, deleteDairyPurchase } from "@/lib/storage";
+import { getUser, getUserAsync, getEntriesByDateRangeAsync, getCustomersAsync, getDairyPurchasesAsync, addDairyPurchase, updateDairyPurchase, deleteDairyPurchase, saveDairyBrandDefaultPrices } from "@/lib/storage";
 import { supabaseIncomeExpenseService } from "@/lib/supabaseService";
 import {
   DAIRY_BRANDS,
   DEFAULT_DAIRY_BRAND,
   LEGACY_DAIRY_BRANDS,
-  getDairyBrandDefaultPrice,
   type DairyBrand,
+  type DairyBrandKey,
+  type DairyBrandPriceMap,
+  resolveDairyBrandDefaultPrice,
 } from "@/lib/dairyBrands";
+import DairyBrandDefaultPricesDialog from "@/components/DairyBrandDefaultPricesDialog";
 import DateInputField from "@/components/DateInputField";
 
 const expenseCategories = [
@@ -127,11 +130,32 @@ const IncomeExpensePage = () => {
   const [dairyBrand, setDairyBrand] = useState<DairyBrand>(DEFAULT_DAIRY_BRAND);
   const [dairyMorningLtr, setDairyMorningLtr] = useState<string>("");
   const [dairyEveningLtr, setDairyEveningLtr] = useState<string>("");
-  const [dairyPricePerLiter, setDairyPricePerLiter] = useState<string>(
-    getDairyBrandDefaultPrice(DEFAULT_DAIRY_BRAND)
-  );
+  const [dairyPricePerLiter, setDairyPricePerLiter] = useState<string>("");
   const [dairyDate, setDairyDate] = useState<string>(format(new Date(), "yyyy-MM-dd"));
   const [dairyNote, setDairyNote] = useState<string>("");
+  const [userDairyBrandPrices, setUserDairyBrandPrices] = useState<DairyBrandPriceMap>({});
+
+  const lastDairyPriceByBrand = useMemo((): DairyBrandPriceMap => {
+    const map: DairyBrandPriceMap = {};
+    const sorted = [...dairyPurchases].sort(
+      (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
+    );
+    for (const p of sorted) {
+      if (map[p.brand] == null && p.pricePerLiter > 0) {
+        map[p.brand] = p.pricePerLiter;
+      }
+    }
+    return map;
+  }, [dairyPurchases]);
+
+  const priceForBrand = useCallback(
+    (brand: DairyBrandKey) =>
+      resolveDairyBrandDefaultPrice(brand, {
+        userPrices: userDairyBrandPrices,
+        lastPurchaseByBrand: lastDairyPriceByBrand,
+      }),
+    [userDairyBrandPrices, lastDairyPriceByBrand]
+  );
 
   const { toast } = useToast();
   const { t, language } = useLanguage();
@@ -143,19 +167,34 @@ const IncomeExpensePage = () => {
   const loadAllData = async () => {
     setLoading(true);
     try {
-      const currentUser = getUser();
+      const currentUser = (await getUserAsync()) || getUser();
       if (!currentUser) {
         console.warn("No user logged in - cannot load data");
         setLoading(false);
         return;
       }
       
+      // Load entries for the selected period only (includes April even when total rows > 1000)
+      const dateObj = new Date(selectedDate + "T12:00:00");
+      let periodStartStr: string;
+      let periodEndStr: string;
+      if (viewPeriod === "daily") {
+        periodStartStr = selectedDate;
+        periodEndStr = selectedDate;
+      } else if (viewPeriod === "monthly") {
+        periodStartStr = format(startOfMonth(dateObj), "yyyy-MM-dd");
+        periodEndStr = format(endOfMonth(dateObj), "yyyy-MM-dd");
+      } else {
+        periodStartStr = format(startOfYear(dateObj), "yyyy-MM-dd");
+        periodEndStr = format(endOfYear(dateObj), "yyyy-MM-dd");
+      }
+
       // Load all data in parallel
       const [entriesData, customersData, dairyData, dailyEntriesData] = await Promise.all([
         loadOtherExpenses(),
         getCustomersAsync(),
         getDairyPurchasesAsync(),
-        getEntriesAsync(),
+        getEntriesByDateRangeAsync(periodStartStr, periodEndStr),
       ]);
       
       // CRITICAL: Filter all data by current user to prevent cross-user data leakage
@@ -187,6 +226,7 @@ const IncomeExpensePage = () => {
       setCustomers(filteredCustomers);
       setDairyPurchases(filteredDairy);
       setDailyEntries(filteredEntries);
+      setUserDairyBrandPrices(currentUser.dairyBrandDefaultPrices || {});
     } catch (error) {
       console.error("Error loading data:", error);
     } finally {
@@ -421,6 +461,12 @@ const IncomeExpensePage = () => {
       } else {
         await addDairyPurchase(purchase);
       }
+      const updatedUser = await saveDairyBrandDefaultPrices({
+        [dairyBrand]: pricePerLiter,
+      });
+      if (updatedUser?.dairyBrandDefaultPrices) {
+        setUserDairyBrandPrices(updatedUser.dairyBrandDefaultPrices);
+      }
       await loadAllData();
       toast({
         title: editDairyPurchase ? "Updated" : "Added",
@@ -484,7 +530,7 @@ const IncomeExpensePage = () => {
     setDairyBrand(DEFAULT_DAIRY_BRAND);
     setDairyMorningLtr("");
     setDairyEveningLtr("");
-    setDairyPricePerLiter(getDairyBrandDefaultPrice(DEFAULT_DAIRY_BRAND));
+    setDairyPricePerLiter(priceForBrand(DEFAULT_DAIRY_BRAND));
     setDairyDate(format(new Date(), "yyyy-MM-dd"));
     setDairyNote("");
   };
@@ -492,7 +538,7 @@ const IncomeExpensePage = () => {
   const handleDairyBrandChange = (brand: DairyBrand) => {
     setDairyBrand(brand);
     if (!editDairyPurchase) {
-      setDairyPricePerLiter(getDairyBrandDefaultPrice(brand));
+      setDairyPricePerLiter(priceForBrand(brand));
     }
   };
 
@@ -1021,12 +1067,18 @@ const IncomeExpensePage = () => {
           <TabsContent value="dairy" className="space-y-4">
             <Card>
               <CardHeader>
-                <div className="flex items-center justify-between">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                   <CardTitle className="flex items-center gap-2">
                     <Milk className="h-5 w-5 text-orange-600" />
                     {t("incomeExpense.tabDairyExpense")}
                   </CardTitle>
-                  <Dialog open={dairyDialogOpen} onOpenChange={(open) => {
+                  <div className="flex flex-wrap items-center gap-2">
+                    <DairyBrandDefaultPricesDialog
+                      userPrices={userDairyBrandPrices}
+                      lastPurchaseByBrand={lastDairyPriceByBrand}
+                      onSaved={setUserDairyBrandPrices}
+                    />
+                    <Dialog open={dairyDialogOpen} onOpenChange={(open) => {
                     setDairyDialogOpen(open);
                     if (!open) resetDairyForm();
                   }}>
@@ -1123,6 +1175,9 @@ const IncomeExpensePage = () => {
                         <div className="space-y-2">
                           <Label>{t("incomeExpense.pricePerLiter")}</Label>
                           <Input type="number" step="0.01" min="0.01" value={dairyPricePerLiter} onChange={(e) => setDairyPricePerLiter(e.target.value)} required />
+                          <p className="text-xs text-muted-foreground">
+                            {t("incomeExpense.dairyPriceDefaultHint")}
+                          </p>
                         </div>
                         <div className="space-y-2">
                           <Label>{t("incomeExpense.note")}</Label>
@@ -1137,6 +1192,7 @@ const IncomeExpensePage = () => {
                       </form>
                     </DialogContent>
                   </Dialog>
+                  </div>
                 </div>
               </CardHeader>
               <CardContent className="space-y-4">

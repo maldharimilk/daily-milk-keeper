@@ -2,10 +2,11 @@ import { useState, useEffect, useMemo } from "react";
 import { format } from "date-fns";
 import DateInputField from "@/components/DateInputField";
 import { parseLocalDate } from "@/lib/dateDisplay";
-import { CalendarDays, Save, Droplets, Users, Search, X, Moon, Sunrise } from "lucide-react";
+import { CalendarDays, Save, Droplets, Users, Search, X, Moon, Sunrise, FileText } from "lucide-react";
 import Header from "@/components/Header";
 import DailyEntryRow from "@/components/DailyEntryRow";
 import DualMilkEntryRow from "@/components/DualMilkEntryRow";
+import DailyChangesReportPanel from "@/components/DailyChangesReportPanel";
 import {
   buildDualFormEntry,
   DailyEntryField,
@@ -36,7 +37,9 @@ import { Loader2 } from "lucide-react";
 import { formatNumber, formatDecimal } from "@/lib/numberUtils";
 import { translateMonthName } from "@/lib/dayUtils";
 import { compareCustomersByOrder } from "@/lib/customerOrderUtils";
+import { buildDailyChangeReport } from "@/lib/dailyChangeReportUtils";
 import { Link } from "react-router-dom";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 
 const Index = () => {
   const [selectedDate, setSelectedDate] = useState(format(new Date(), "yyyy-MM-dd"));
@@ -46,6 +49,8 @@ const Index = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [timeFilter, setTimeFilter] = useState<EntryTimeFilter>("all");
+  const [activeTab, setActiveTab] = useState<"entry" | "changes">("entry");
+  const [savedDayEntries, setSavedDayEntries] = useState<DailyEntry[]>([]);
   const { toast } = useToast();
   const { t, language } = useLanguage();
   const { user } = useAuth();
@@ -86,6 +91,7 @@ const Index = () => {
     if (!user?.mobile && !getUser()?.mobile) {
       setCustomers([]);
       setEntries([]);
+      setSavedDayEntries([]);
       setIsLoading(false);
       return;
     }
@@ -99,6 +105,7 @@ const Index = () => {
       setCustomers(sortedCached);
       try {
         const existingEntries = await getEntriesByDate(selectedDate);
+        setSavedDayEntries(existingEntries);
         setEntries(buildFormEntries(sortedCached, existingEntries));
       } catch {
         setEntries(buildFormEntries(cached, []));
@@ -116,6 +123,7 @@ const Index = () => {
 
       const existingEntries = await getEntriesByDate(selectedDate);
       const sortedCustomers = [...allCustomers].sort(compareCustomersByOrder);
+      setSavedDayEntries(existingEntries);
       setCustomers(sortedCustomers);
       setEntries(buildFormEntries(sortedCustomers, existingEntries));
 
@@ -188,6 +196,7 @@ const Index = () => {
       // SUPABASE FIRST: Save to Supabase (awaits completion)
       await saveDailyEntries(selectedDate, dailyEntries);
 
+      setSavedDayEntries(dailyEntries);
       setEntries((prev) => prev.map((e) => ({ ...e, isModified: true })));
 
       const dateObj = parseLocalDate(selectedDate);
@@ -278,6 +287,22 @@ const Index = () => {
         ? t("entry.todayTotalEvening")
         : t("entry.todayTotal");
 
+  const formattedSelectedDate = useMemo(() => {
+    const dateObj = parseLocalDate(selectedDate);
+    const day = formatNumber(dateObj.getDate(), language);
+    const month = translateMonthName(format(dateObj, "MMM"), language, false);
+    const year = formatNumber(dateObj.getFullYear(), language);
+    return `${day} ${month} ${year}`;
+  }, [selectedDate, language]);
+
+  const changeReport = useMemo(
+    () => buildDailyChangeReport(selectedDate, customers, savedDayEntries, entries),
+    [selectedDate, customers, savedDayEntries, entries]
+  );
+
+  const totalChanges =
+    changeReport.morningChanges.length + changeReport.eveningChanges.length;
+
   return (
     <div className="min-h-screen bg-background">
       <Header />
@@ -293,13 +318,7 @@ const Index = () => {
               <div className="min-w-0 flex-1">
                 <p className="text-xs sm:text-sm text-muted-foreground break-words">{t("entry.selectedDate")}</p>
                 <p className="font-heading text-base sm:text-lg font-bold break-words">
-                  {(() => {
-                    const dateObj = parseLocalDate(selectedDate);
-                    const day = formatNumber(dateObj.getDate(), language);
-                    const month = translateMonthName(format(dateObj, "MMM"), language, false);
-                    const year = formatNumber(dateObj.getFullYear(), language);
-                    return `${day} ${month} ${year}`;
-                  })()}
+                  {formattedSelectedDate}
                 </p>
               </div>
             </CardContent>
@@ -350,6 +369,28 @@ const Index = () => {
           </Button>
         </div>
 
+        <Tabs
+          value={activeTab}
+          onValueChange={(v) => setActiveTab(v as "entry" | "changes")}
+          className="w-full"
+        >
+          <TabsList className="grid w-full grid-cols-2 mb-4 sm:mb-6">
+            <TabsTrigger value="entry" className="gap-1.5">
+              <Droplets className="h-4 w-4" />
+              {t("entry.tabDaily")}
+            </TabsTrigger>
+            <TabsTrigger value="changes" className="gap-1.5">
+              <FileText className="h-4 w-4" />
+              {t("entry.tabChanges")}
+              {totalChanges > 0 && (
+                <span className="ml-1 rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-primary-foreground leading-none">
+                  {formatNumber(totalChanges, language)}
+                </span>
+              )}
+            </TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="entry" className="mt-0 space-y-4 sm:space-y-6">
         {/* Morning / Evening filter */}
         {customers.length > 0 && (
           <div className="mb-4 space-y-2">
@@ -521,6 +562,24 @@ const Index = () => {
             </CardContent>
           </Card>
         )}
+          </TabsContent>
+
+          <TabsContent value="changes" className="mt-0">
+            {customers.length === 0 ? (
+              <Card className="border-dashed">
+                <CardContent className="flex flex-col items-center justify-center py-16">
+                  <FileText className="h-10 w-10 text-muted-foreground mb-4" />
+                  <p className="text-muted-foreground text-center">{t("entry.noCustomersDesc")}</p>
+                </CardContent>
+              </Card>
+            ) : (
+              <DailyChangesReportPanel
+                report={changeReport}
+                formattedDate={formattedSelectedDate}
+              />
+            )}
+          </TabsContent>
+        </Tabs>
       </main>
     </div>
   );

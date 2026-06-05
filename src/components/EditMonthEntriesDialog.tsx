@@ -191,18 +191,23 @@ const EditMonthEntriesDialog = ({
       return formEntryToDailyEntry(row.form, row.dateStr, row.existing);
     }
     return {
-      ...buildDefaultDailyEntry(customer, row.dateStr, row.existing),
+      id: row.existing?.id ?? crypto.randomUUID(),
+      customerId: customer.id,
       date: row.dateStr,
       morningLtr: row.form.morningLtr,
       eveningLtr: row.form.eveningLtr,
       totalLtr: row.form.morningLtr + row.form.eveningLtr,
+      createdAt: row.existing?.createdAt ?? new Date().toISOString(),
     };
   };
 
   const handleSave = async () => {
     setIsSaving(true);
     try {
-      const toSave = rows.map(rowToEntry);
+      const toSave = rows.map(rowToEntry).map((e) => ({
+        ...e,
+        date: normalizeEntryDateStr(e.date),
+      }));
       await saveCustomerMonthEntries(customer.id, year, month, toSave);
       toast({
         title: t("detail.editMonthSaved"),

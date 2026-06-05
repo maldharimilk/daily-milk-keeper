@@ -363,6 +363,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       authProvider: sameAccount ? previousUser?.authProvider : undefined,
       businessName: sameAccount ? previousUser?.businessName : undefined,
       upiId: sameAccount ? previousUser?.upiId : undefined,
+      upiQrImage: sameAccount ? previousUser?.upiQrImage : undefined,
+      dairyBrandDefaultPrices: sameAccount ? previousUser?.dairyBrandDefaultPrices : undefined,
     };
     await saveUser(newUser);
     setUser(newUser);

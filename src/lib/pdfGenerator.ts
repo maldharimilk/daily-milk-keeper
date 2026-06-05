@@ -27,6 +27,7 @@ import {
 } from "./renderGujaratiForPdf";
 import { translateMonthName } from "./dayUtils";
 import { normalizeEntryDateStr } from "./storage";
+import { dataUrlImageFormat } from "./upiQrImageUtils";
 import {
   drawBillHeaderBoxes,
   drawBillSummaryTable,
@@ -87,6 +88,8 @@ interface BillData {
   jamaAmount?: number; // Advance credit when customer overpaid this month
   previousBalance?: number; // Baki carried forward from previous month
   previousJama?: number; // Jama (advance) carried forward from previous month
+  /** When true, include customer.openingBalance (baki rakam) on this bill once. */
+  includeOpeningBalance?: boolean;
   language: Language;
   t: (key: string) => string;
 }
@@ -109,6 +112,7 @@ export const generateCustomerBillPDF = async (
     jamaAmount = 0,
     previousBalance = 0,
     previousJama = 0,
+    includeOpeningBalance = false,
     language,
     t,
   } = billData;
@@ -117,6 +121,7 @@ export const generateCustomerBillPDF = async (
   // Fetch DIRECTLY from Supabase for latest data, bypassing cache
   let businessName = "Maldhari Milk Management";
   let upiId = "";
+  let upiQrImage = "";
   
   try {
     // Get current user's mobile from localStorage to query Supabase
@@ -124,10 +129,9 @@ export const generateCustomerBillPDF = async (
     const currentUser = getUser();
     
     if (currentUser?.mobile) {
-      // Query Supabase DIRECTLY to get latest business_name AND upi_id in one query
       const { data: userData, error: userError } = await supabase
         .from('users')
-        .select('business_name, upi_id')
+        .select('business_name, upi_id, upi_qr_image')
         .eq('mobile', currentUser.mobile)
         .single();
       
@@ -136,25 +140,30 @@ export const generateCustomerBillPDF = async (
       }
       
       if (!userError && userData) {
-        // Set business name
         if (userData.business_name && userData.business_name.trim()) {
           businessName = userData.business_name.trim();
         }
         
-        // Set UPI ID
         if (userData.upi_id && userData.upi_id.trim()) {
           upiId = userData.upi_id.trim();
+        }
+
+        if (userData.upi_qr_image && String(userData.upi_qr_image).startsWith("data:image")) {
+          upiQrImage = String(userData.upi_qr_image);
         }
       }
     }
     
-    // Fallback to storage if Supabase query fails
     if (businessName === "Maldhari Milk Management" && currentUser?.businessName && currentUser.businessName.trim()) {
       businessName = currentUser.businessName.trim();
     }
     
     if (!upiId && currentUser?.upiId && currentUser.upiId.trim()) {
       upiId = currentUser.upiId.trim();
+    }
+
+    if (!upiQrImage && currentUser?.upiQrImage?.startsWith("data:image")) {
+      upiQrImage = currentUser.upiQrImage;
     }
   } catch (error) {
     // Keep default if all fails
@@ -167,6 +176,9 @@ export const generateCustomerBillPDF = async (
       }
       if (user?.upiId && user.upiId.trim()) {
         upiId = user.upiId.trim();
+      }
+      if (user?.upiQrImage?.startsWith("data:image")) {
+        upiQrImage = user.upiQrImage;
       }
     } catch (e) {
       // Keep default
@@ -315,8 +327,7 @@ export const generateCustomerBillPDF = async (
   const milkAmount = computeMonthMilkAmount(entries, customer, year, month);
   const billItemsTotal = billItems.reduce((sum, item) => sum + item.totalAmount, 0);
   const openingBalance = customer.openingBalance || 0;
-  const isFirstMonth = previousBalance === 0 && entries.length > 0;
-  const currentMonthOpeningBalance = isFirstMonth ? openingBalance : 0;
+  const currentMonthOpeningBalance = includeOpeningBalance ? openingBalance : 0;
   const dualMilk = isDualMilkCustomer(customer);
   const daysInMonth = getDaysInMonth(new Date(year, month));
   const entryByDate = new Map(
@@ -796,13 +807,14 @@ export const generateCustomerBillPDF = async (
   // Debug: Log QR code display condition
   console.log("QR Code display check:", { 
     remainingAmount, 
-    upiId, 
-    willShow: !!upiId 
+    upiId,
+    hasUploadedQr: !!upiQrImage,
+    willShow: !!(upiQrImage || upiId),
   });
 
-  // Show QR code in every bill if user has set their UPI ID (regardless of remaining amount)
-  // This prevents customers from asking for UPI ID repeatedly
-  if (upiId) {
+  const showUpiSection = !!(upiQrImage || upiId);
+
+  if (showUpiSection) {
     const qrSize = 50;
     const upiBlockMm = useGu ? 78 : 72;
     if (yPos + upiBlockMm > pageHeight - margin - 12) {
@@ -826,46 +838,63 @@ export const generateCustomerBillPDF = async (
       yPos += 8;
     }
 
-    // Generate UPI payment URL
-    // If remaining amount is 0, use it anyway (customer can modify amount in their UPI app)
-    const generateUPIUrl = (upi: string, amount: number, merchant: string): string => {
-      const encodedName = encodeURIComponent(merchant);
-      // Always include amount (even if 0) - customer can change it in UPI app
-      return `upi://pay?pa=${upi}&pn=${encodedName}&am=${Math.max(0, amount).toFixed(2)}&cu=INR`;
-    };
-
-    // Use remainingAmount (or 0 if fully paid) - customer can modify in UPI app
+    // Use uploaded QR image if available; otherwise generate from UPI ID
     const qrAmount = remainingAmount > 0 ? remainingAmount : 0;
-    const upiUrl = generateUPIUrl(upiId, qrAmount, businessName);
+    let qrRendered = false;
 
-    try {
-      // Generate QR code
-      const qrCodeDataUrl = await generateQRCode(upiUrl);
-      
-      if (qrCodeDataUrl) {
-        if (yPos + qrSize + 22 > pageHeight - margin - 12) {
-          doc.addPage();
-          yPos = margin;
+    if (upiQrImage) {
+      if (yPos + qrSize + 22 > pageHeight - margin - 12) {
+        doc.addPage();
+        yPos = margin;
+      }
+      const qrX = (pageWidth - qrSize) / 2;
+      const imgFormat = dataUrlImageFormat(upiQrImage);
+      doc.addImage(upiQrImage, imgFormat, qrX, yPos, qrSize, qrSize);
+      yPos += qrSize + 8;
+      qrRendered = true;
+    } else if (upiId) {
+      const generateUPIUrl = (upi: string, amount: number, merchant: string): string => {
+        const encodedName = encodeURIComponent(merchant);
+        return `upi://pay?pa=${upi}&pn=${encodedName}&am=${Math.max(0, amount).toFixed(2)}&cu=INR`;
+      };
+
+      const upiUrl = generateUPIUrl(upiId, qrAmount, businessName);
+
+      try {
+        const qrCodeDataUrl = await generateQRCode(upiUrl);
+        
+        if (qrCodeDataUrl) {
+          if (yPos + qrSize + 22 > pageHeight - margin - 12) {
+            doc.addPage();
+            yPos = margin;
+          }
+          const qrX = (pageWidth - qrSize) / 2;
+          doc.addImage(qrCodeDataUrl, "PNG", qrX, yPos, qrSize, qrSize);
+          yPos += qrSize + 8;
+          qrRendered = true;
         }
-        const qrX = (pageWidth - qrSize) / 2;
-        doc.addImage(qrCodeDataUrl, "PNG", qrX, yPos, qrSize, qrSize);
-        yPos += qrSize + 8;
+      } catch (qrError) {
+        console.warn("Could not generate UPI QR code:", qrError);
+      }
+    }
 
+    if (qrRendered) {
         // UPI ID + amount BELOW QR (centered)
-        const upiFooterLines: GujaratiTextLine[] = [
-          {
+        const upiFooterLines: GujaratiTextLine[] = [];
+        if (upiId) {
+          upiFooterLines.push({
             text: `${useGu ? tPdf("billing.upiIdLabel") : tHelv("billing.upiIdLabel")}: ${upiId}`,
             fontSizePt: 10,
             bold: true,
-          },
-        ];
+          });
+        }
         if (remainingAmount > 0) {
           upiFooterLines.push({
             text: `${useGu ? tPdf("billing.amount") : tHelv("billing.amount")}: ${formatAmount(remainingAmount)}`,
             bold: true,
             fontSizePt: 11,
           });
-        } else {
+        } else if (upiId) {
           upiFooterLines.push({
             text: useGu ? tPdf("billing.payAnyAmount") : tHelv("billing.payAnyAmount"),
             fontSizePt: 10,
@@ -873,7 +902,7 @@ export const generateCustomerBillPDF = async (
         }
         if (useGu) {
           await addGuCenteredBlock(upiFooterLines);
-        } else {
+        } else if (upiFooterLines.length > 0) {
           upiFooterLines.forEach((line) => {
             addText(
               line.text,
@@ -887,32 +916,28 @@ export const generateCustomerBillPDF = async (
           });
         }
         yPos += 6;
+    } else if (upiId) {
+      const footerLabel = useGu ? tPdf : tHelv;
+      const upiFooterLines: GujaratiTextLine[] = [
+        { text: `${footerLabel("billing.upiIdLabel")}: ${upiId}`, bold: true, fontSizePt: 10 },
+      ];
+      if (remainingAmount > 0) {
+        upiFooterLines.push({
+          text: `${footerLabel("billing.amount")}: ${formatAmount(remainingAmount)}`,
+          bold: true,
+          fontSizePt: 11,
+        });
       } else {
-        const footerLabel = useGu ? tPdf : tHelv;
-        const upiFooterLines: GujaratiTextLine[] = [
-          { text: `${footerLabel("billing.upiIdLabel")}: ${upiId}`, bold: true, fontSizePt: 10 },
-        ];
-        if (remainingAmount > 0) {
-          upiFooterLines.push({
-            text: `${footerLabel("billing.amount")}: ${formatAmount(remainingAmount)}`,
-            bold: true,
-            fontSizePt: 11,
-          });
-        } else {
-          upiFooterLines.push({ text: footerLabel("billing.payAnyAmount"), fontSizePt: 10 });
-        }
-        if (useGu) {
-          await addGuCenteredBlock(upiFooterLines);
-        } else {
-          upiFooterLines.forEach((line) => {
-            addText(line.text, pageWidth / 2, yPos, line.fontSizePt ?? 10, line.bold ? "bold" : "normal", "center");
-            yPos += 6;
-          });
-        }
-        yPos += 8;
+        upiFooterLines.push({ text: footerLabel("billing.payAnyAmount"), fontSizePt: 10 });
       }
-    } catch {
-      addText(`${tHelv("billing.upiIdLabel")}: ${upiId}`, pageWidth / 2, yPos, 10, "bold", "center");
+      if (useGu) {
+        await addGuCenteredBlock(upiFooterLines);
+      } else {
+        upiFooterLines.forEach((line) => {
+          addText(line.text, pageWidth / 2, yPos, line.fontSizePt ?? 10, line.bold ? "bold" : "normal", "center");
+          yPos += 6;
+        });
+      }
       yPos += 8;
     }
   }

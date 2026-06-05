@@ -1,6 +1,6 @@
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { useState, useEffect } from "react";
-import { Milk, Users, CalendarDays, LogOut, Phone, Receipt, Mail, Crown, CheckCircle2, XCircle, Clock, BarChart3, Wallet, Shield, Settings, Truck } from "lucide-react";
+import { useState, useEffect, useRef } from "react";
+import { Milk, Users, CalendarDays, LogOut, Phone, Receipt, Mail, Crown, CheckCircle2, XCircle, Clock, BarChart3, Wallet, Shield, Settings, Truck, Upload, Trash2, Loader2 } from "lucide-react";
 import DeliveryAccessDialog from "@/components/DeliveryAccessDialog";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -26,6 +26,7 @@ import { Label } from "@/components/ui/label";
 import { format } from "date-fns";
 import { Badge } from "@/components/ui/badge";
 import { getUser, getUserAsync, saveUser, saveUserAsync } from "@/lib/storage";
+import { readAndCompressQrImage } from "@/lib/upiQrImageUtils";
 import { useToast } from "@/hooks/use-toast";
 
 const Header = () => {
@@ -38,6 +39,9 @@ const Header = () => {
   const [deliveryDialogOpen, setDeliveryDialogOpen] = useState(false);
   const [businessName, setBusinessName] = useState(user?.businessName || "");
   const [upiId, setUpiId] = useState(user?.upiId || "");
+  const [upiQrImage, setUpiQrImage] = useState<string | undefined>(user?.upiQrImage);
+  const [qrUploading, setQrUploading] = useState(false);
+  const qrInputRef = useRef<HTMLInputElement>(null);
 
   const navItems = [
     { path: "/dashboard", label: t("header.dailyEntry"), icon: CalendarDays },
@@ -65,7 +69,8 @@ const Header = () => {
     } else {
       setUpiId("");
     }
-  }, [user?.businessName, user?.upiId]);
+    setUpiQrImage(user?.upiQrImage);
+  }, [user?.businessName, user?.upiId, user?.upiQrImage]);
 
   // Reload user data from Supabase when settings dialog opens to ensure latest data
   useEffect(() => {
@@ -77,6 +82,7 @@ const Header = () => {
           if (latestUser) {
             setBusinessName(latestUser.businessName || "");
             setUpiId(latestUser.upiId || "");
+            setUpiQrImage(latestUser.upiQrImage);
           }
         } catch (error) {
           console.error("Error reloading user data for settings:", error);
@@ -86,28 +92,48 @@ const Header = () => {
     }
   }, [settingsOpen, user]);
 
+  const handleQrFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    setQrUploading(true);
+    try {
+      const compressed = await readAndCompressQrImage(file);
+      setUpiQrImage(compressed);
+      toast({
+        title: t("settings.qrUploaded"),
+        description: t("settings.qrUploadedDesc"),
+      });
+    } catch (error) {
+      toast({
+        title: t("settings.qrUploadError"),
+        description: (error as Error).message || t("settings.qrUploadErrorDesc"),
+        variant: "destructive",
+      });
+    } finally {
+      setQrUploading(false);
+    }
+  };
+
   const handleSaveSettings = async () => {
     if (!user) return;
     
     try {
-      // Prepare updated user with business name and UPI ID
       const updatedUser = {
         ...user,
         businessName: businessName.trim() || undefined,
         upiId: upiId.trim() || undefined,
+        upiQrImage: upiQrImage || undefined,
       };
       
-      // CRITICAL: Save to Supabase (non-blocking - continues even if Supabase fails)
-      // Data is always saved to localStorage, so app continues working
       await saveUserAsync(updatedUser);
       
-      // Update auth context - login will now fetch from Supabase first to get latest data
-      // This ensures businessName and upiId are preserved from Supabase (source of truth)
       await authLogin(updatedUser.mobile, updatedUser.name, updatedUser.language, updatedUser.email);
       
       toast({
-        title: "Settings Updated",
-        description: "Your business name and UPI ID will appear in PDF bills.",
+        title: t("settings.saved"),
+        description: t("settings.savedDesc"),
       });
       
       setSettingsOpen(false);
@@ -116,8 +142,8 @@ const Header = () => {
       // But keep it for safety
       console.error("Error saving settings:", error);
       toast({
-        title: "Settings Saved Locally",
-        description: "Settings saved to device. Some features may require internet connection.",
+        title: t("settings.savedLocal"),
+        description: t("settings.savedLocalDesc"),
         variant: "default",
       });
       // Still close the dialog and update local state
@@ -268,47 +294,124 @@ const Header = () => {
 
       {/* Settings Dialog */}
       <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Business Settings</DialogTitle>
+            <DialogTitle>{t("settings.title")}</DialogTitle>
             <DialogDescription>
-              Set your business name and UPI ID. These will appear in PDF bills for your customers.
+              {t("settings.desc")}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-4">
             <div className="space-y-2">
-              <Label htmlFor="businessName">Business/Farm Name</Label>
+              <Label htmlFor="businessName">{t("settings.businessName")}</Label>
               <Input
                 id="businessName"
-                placeholder="e.g., Jay Thakar Farm, ABC Dairy, etc."
+                placeholder={t("settings.businessNamePlaceholder")}
                 value={businessName}
                 onChange={(e) => setBusinessName(e.target.value)}
                 maxLength={50}
               />
               <p className="text-xs text-muted-foreground">
-                Leave empty to use default: "Maldhari Milk Management"
+                {t("settings.businessNameHint")}
               </p>
             </div>
             <div className="space-y-2">
-              <Label htmlFor="upiId">UPI ID</Label>
+              <Label htmlFor="upiId">{t("settings.upiId")}</Label>
               <Input
                 id="upiId"
-                placeholder="e.g., yourname@paytm, yourname@ybl, 9825963117@upi"
+                placeholder={t("settings.upiIdPlaceholder")}
                 value={upiId}
                 onChange={(e) => setUpiId(e.target.value)}
                 maxLength={50}
               />
               <p className="text-xs text-muted-foreground">
-                Your UPI ID will be used to generate payment QR code in PDF bills
+                {t("settings.upiIdHint")}
               </p>
+            </div>
+
+            <div className="relative">
+              <div className="absolute inset-0 flex items-center">
+                <span className="w-full border-t" />
+              </div>
+              <div className="relative flex justify-center text-xs uppercase">
+                <span className="bg-background px-2 text-muted-foreground">{t("settings.or")}</span>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <Label>{t("settings.upiQrUpload")}</Label>
+              <p className="text-xs text-muted-foreground">
+                {t("settings.upiQrUploadHint")}
+              </p>
+              <input
+                ref={qrInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/*"
+                className="hidden"
+                onChange={handleQrFileChange}
+              />
+              {upiQrImage ? (
+                <div className="flex flex-col items-center gap-3 rounded-lg border border-border bg-muted/30 p-4">
+                  <img
+                    src={upiQrImage}
+                    alt={t("settings.upiQrPreview")}
+                    className="h-36 w-36 object-contain rounded-md bg-white border"
+                  />
+                  <div className="flex gap-2 w-full">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="flex-1 gap-1.5"
+                      disabled={qrUploading}
+                      onClick={() => qrInputRef.current?.click()}
+                    >
+                      {qrUploading ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Upload className="h-4 w-4" />
+                      )}
+                      {t("settings.changeQr")}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="gap-1.5 text-destructive hover:text-destructive"
+                      onClick={() => setUpiQrImage(undefined)}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                      {t("settings.removeQr")}
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="w-full gap-2 h-auto py-4 flex-col"
+                  disabled={qrUploading}
+                  onClick={() => qrInputRef.current?.click()}
+                >
+                  {qrUploading ? (
+                    <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                  ) : (
+                    <Upload className="h-6 w-6 text-muted-foreground" />
+                  )}
+                  <span className="text-sm font-medium">{t("settings.uploadQr")}</span>
+                  <span className="text-xs text-muted-foreground font-normal">
+                    {t("settings.uploadQrSub")}
+                  </span>
+                </Button>
+              )}
             </div>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setSettingsOpen(false)}>
-              Cancel
+              {t("settings.cancel")}
             </Button>
-            <Button onClick={handleSaveSettings}>
-              Save
+            <Button onClick={handleSaveSettings} disabled={qrUploading}>
+              {t("settings.save")}
             </Button>
           </DialogFooter>
         </DialogContent>

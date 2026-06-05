@@ -28,7 +28,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { Customer, DailyEntry, Payment, BillItem } from "@/types/milk";
-import { getCustomersAsync, getEntriesByCustomerAndMonth, getPaymentsByCustomer, getPaymentsByCustomerAndMonth, getBillItemsByCustomerAndMonth, deleteBillItem, deletePayment, updateCustomer } from "@/lib/storage";
+import { getCustomersAsync, getEntriesByCustomer, getEntriesByCustomerAndMonth, getPaymentsByCustomer, getBillItemsByCustomer, getBillItemsByCustomerAndMonth, deleteBillItem, deletePayment, updateCustomer } from "@/lib/storage";
 import { isSupabaseConfigured, supabaseCustomerService } from "@/lib/supabaseService";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { formatNumber, formatDecimal } from "@/lib/numberUtils";
@@ -41,6 +41,10 @@ import EditMonthEntriesDialog from "@/components/EditMonthEntriesDialog";
 import EditDayEntryDialog from "@/components/EditDayEntryDialog";
 import type { MonthlyDayClick } from "@/components/MonthlyTable";
 import { getCustomerPriceForMonth, hasUpcomingPriceChange } from "@/lib/priceUtils";
+import {
+  computeCarryForwardBeforeMonth,
+  isFirstMonthWithData,
+} from "@/lib/customerBillUtils";
 import {
   computeMonthMilkAmount,
   getBuffaloPrice,
@@ -59,6 +63,7 @@ const CustomerDetail = () => {
   const [billItems, setBillItems] = useState<BillItem[]>([]);
   const [previousBalance, setPreviousBalance] = useState<number>(0);
   const [previousJama, setPreviousJama] = useState<number>(0);
+  const [isOpeningMonth, setIsOpeningMonth] = useState(false);
   const [currentDate, setCurrentDate] = useState(new Date());
   const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
   const [isSharingWhatsApp, setIsSharingWhatsApp] = useState(false);
@@ -104,42 +109,31 @@ const CustomerDetail = () => {
       );
       setBillItems(monthBillItems);
 
-      // Calculate previous month's remaining balance (carry forward)
-      const prevMonth = subMonths(currentDate, 1);
-      const prevYear = prevMonth.getFullYear();
-      const prevMonthIndex = prevMonth.getMonth();
-      
-      // Get previous month's entries
-      const prevMonthEntries = await getEntriesByCustomerAndMonth(id, prevYear, prevMonthIndex);
-      const prevMonthBillItems = await getBillItemsByCustomerAndMonth(id, prevYear, prevMonthIndex);
-      const prevMonthPayments = await getPaymentsByCustomerAndMonth(id, prevYear, prevMonthIndex);
-      
-      // Calculate previous month's total
-      const prevMonthMilkAmount = computeMonthMilkAmount(
-        prevMonthEntries,
-        customer!,
-        prevYear,
-        prevMonthIndex
+      const allCustomerEntries = await getEntriesByCustomer(id);
+      const allCustomerBillItems = await getBillItemsByCustomer(id);
+
+      const currentYear = currentDate.getFullYear();
+      const currentMonth = currentDate.getMonth();
+
+      setIsOpeningMonth(
+        isFirstMonthWithData(
+          currentYear,
+          currentMonth,
+          allCustomerEntries,
+          allCustomerBillItems
+        )
       );
-      const prevMonthBillItemsTotal = prevMonthBillItems.reduce((sum, item) => sum + item.totalAmount, 0);
-      
-      // For previous month, we need to calculate if it was the first month with entries
-      // Check if there are entries/bills BEFORE previous month
-      const twoMonthsAgo = subMonths(prevMonth, 1);
-      const twoMonthsAgoEntries = await getEntriesByCustomerAndMonth(id, twoMonthsAgo.getFullYear(), twoMonthsAgo.getMonth());
-      const twoMonthsAgoBillItems = await getBillItemsByCustomerAndMonth(id, twoMonthsAgo.getFullYear(), twoMonthsAgo.getMonth());
-      const prevMonthWasFirstMonth = prevMonthEntries.length > 0 && twoMonthsAgoEntries.length === 0 && twoMonthsAgoBillItems.length === 0;
-      const prevMonthOpeningBalance = prevMonthWasFirstMonth ? (customer?.openingBalance || 0) : 0;
-      
-      // Previous month's total bill
-      const prevMonthTotalBill = prevMonthMilkAmount + prevMonthBillItemsTotal + prevMonthOpeningBalance;
-      
-      // Previous month's total paid
-      const prevMonthTotalPaid = prevMonthPayments.reduce((sum, p) => sum + p.amount, 0);
-      
-      const prevMonthNet = prevMonthTotalBill - prevMonthTotalPaid;
-      setPreviousBalance(Math.max(0, prevMonthNet));
-      setPreviousJama(Math.max(0, -prevMonthNet));
+
+      const carry = computeCarryForwardBeforeMonth(
+        customer!,
+        currentYear,
+        currentMonth,
+        allCustomerEntries,
+        allCustomerBillItems,
+        customerPayments
+      );
+      setPreviousBalance(carry.previousBalance);
+      setPreviousJama(carry.previousJama);
     }
   };
 
@@ -176,6 +170,7 @@ const CustomerDetail = () => {
         jamaAmount,
         previousBalance: carryForwardForPdf,
         previousJama,
+        includeOpeningBalance: isFirstMonth,
         language,
         t,
       });
@@ -233,7 +228,7 @@ const CustomerDetail = () => {
   // Get opening balance (Baki Rakam) from customer - initial balance from old notebook
   // Only include in first month (when there's no previous balance carried forward)
   const openingBalance = customer?.openingBalance || 0;
-  const isFirstMonth = previousBalance === 0 && entries.length > 0;
+  const isFirstMonth = isOpeningMonth && (entries.length > 0 || billItems.length > 0);
   
   // Total bill = Baki carried forward + this month − Jama (advance credit) carried forward
   const totalAmount = Math.max(
@@ -249,8 +244,8 @@ const CustomerDetail = () => {
   // Payments must be filtered by current month to prevent double counting
   const currentYear = currentDate.getFullYear();
   const currentMonth = currentDate.getMonth();
-  const currentMonthPayments = payments.filter(p => {
-    const paymentDate = new Date(p.date);
+  const currentMonthPayments = payments.filter((p) => {
+    const paymentDate = new Date(p.date.slice(0, 10) + "T12:00:00");
     return paymentDate.getFullYear() === currentYear && paymentDate.getMonth() === currentMonth;
   });
   
@@ -328,6 +323,7 @@ const CustomerDetail = () => {
         jamaAmount,
         previousBalance: carryForwardForPdf,
         previousJama,
+        includeOpeningBalance: isFirstMonth,
         language,
         t,
       });

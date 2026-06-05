@@ -1,5 +1,5 @@
 import { Customer, DailyEntry, Payment, BillItem, DairyPurchase } from "@/types/milk";
-import { getCustomerPriceForMonth } from "@/lib/priceUtils";
+import { computeCustomerLifetimeBalance } from "@/lib/customerBillUtils";
 import {
   compactCustomerOrders,
   hasDuplicateOrGappedOrders,
@@ -53,6 +53,9 @@ export interface User {
   name?: string;
   businessName?: string; // Custom business/farm name for PDF bills
   upiId?: string; // User's UPI ID for payment QR codes in bills
+  upiQrImage?: string; // Uploaded UPI QR image (data URL) for PDF bills
+  /** Default ₹/L per dairy purchase brand (tabelethi, cow, etc.) */
+  dairyBrandDefaultPrices?: Record<string, number>;
   registeredAt: string;
   language?: "en" | "gu";
   subscriptionStatus?: "active" | "inactive" | "expired";
@@ -127,6 +130,29 @@ export const saveUser = async (user: User): Promise<void> => {
 
 export const saveUserAsync = async (user: User): Promise<void> => {
   await saveUser(user);
+};
+
+/** Save one or more dairy brand default prices on the logged-in user profile. */
+export const saveDairyBrandDefaultPrices = async (
+  prices: Record<string, number>
+): Promise<User | null> => {
+  const user = getUser();
+  if (!user) return null;
+
+  const merged: Record<string, number> = {
+    ...(user.dairyBrandDefaultPrices || {}),
+  };
+  for (const [brand, price] of Object.entries(prices)) {
+    if (price > 0) merged[brand] = price;
+    else delete merged[brand];
+  }
+
+  const updated: User = {
+    ...user,
+    dairyBrandDefaultPrices: merged,
+  };
+  await saveUser(updated);
+  return updated;
 };
 
 export const clearUser = (): void => {
@@ -312,6 +338,20 @@ export const reconcileEntriesWithCatalog = (
   });
 };
 
+/** Compare milk liters (ignores id / createdAt). */
+const entryValuesEqual = (a: DailyEntry, b: DailyEntry): boolean => {
+  const n = (v: number | undefined | null) => Number(v ?? 0);
+  return (
+    n(a.morningLtr) === n(b.morningLtr) &&
+    n(a.eveningLtr) === n(b.eveningLtr) &&
+    n(a.totalLtr) === n(b.totalLtr) &&
+    n(a.cowMorningLtr) === n(b.cowMorningLtr) &&
+    n(a.cowEveningLtr) === n(b.cowEveningLtr) &&
+    n(a.buffaloMorningLtr) === n(b.buffaloMorningLtr) &&
+    n(a.buffaloEveningLtr) === n(b.buffaloEveningLtr)
+  );
+};
+
 /** Merge local + server rows; server wins when both exist (avoids stale laptop cache overwriting mobile saves). */
 const mergeEntryCatalogs = (local: DailyEntry[], remote: DailyEntry[]): DailyEntry[] => {
   const map = new Map<string, DailyEntry>();
@@ -324,12 +364,16 @@ const mergeEntryCatalogs = (local: DailyEntry[], remote: DailyEntry[]): DailyEnt
   return Array.from(map.values());
 };
 
-/** Only upload rows that do not exist on server yet (never push stale cache over newer server values). */
-const entriesMissingOnServer = (
+/** Upload rows missing on server OR whose liters differ (month edit / daily entry updates). */
+const entriesNeedingServerSync = (
   local: DailyEntry[],
   remoteByKey: Map<string, DailyEntry>
 ): DailyEntry[] =>
-  local.filter((entry) => !remoteByKey.has(entryDayKey(entry.customerId, entry.date)));
+  local.filter((entry) => {
+    const remote = remoteByKey.get(entryDayKey(entry.customerId, entry.date));
+    if (!remote) return true;
+    return !entryValuesEqual(entry, remote);
+  });
 
 /** Upload local daily entries missing on Supabase (prevents data loss after failed saves). */
 export const syncLocalEntriesToSupabase = async (): Promise<DailyEntry[]> => {
@@ -347,7 +391,7 @@ export const syncLocalEntriesToSupabase = async (): Promise<DailyEntry[]> => {
   );
 
   const reconciledLocal = reconcileEntriesWithCatalog(localEntries, remoteEntries);
-  const toUpload = entriesMissingOnServer(reconciledLocal, remoteByKey);
+  const toUpload = entriesNeedingServerSync(reconciledLocal, remoteByKey);
 
   if (toUpload.length === 0) {
     const merged = mergeEntryCatalogs(reconciledLocal, remoteEntries);
@@ -741,13 +785,23 @@ export const saveEntries = async (entries: DailyEntry[]): Promise<void> => {
       const remote = await supabaseEntryService.getEntries();
       toSave = reconcileEntriesWithCatalog(toSave, remote);
       await supabaseEntryService.saveEntries(toSave);
+      const refreshed = await supabaseEntryService.getEntries();
+      const catalog =
+        refreshed.length > 0
+          ? mergeEntryCatalogs(getEntries(), refreshed)
+          : mergeEntryCatalogs(getEntries(), toSave);
+      localStorage.setItem(ENTRIES_KEY, JSON.stringify(catalog));
+      return;
     } catch (error) {
       console.error("Error saving entries to Supabase:", error);
       throw error;
     }
   }
 
-  localStorage.setItem(ENTRIES_KEY, JSON.stringify(toSave));
+  localStorage.setItem(
+    ENTRIES_KEY,
+    JSON.stringify(mergeEntryCatalogs(getEntries(), toSave))
+  );
 };
 
 export const getEntriesByDate = async (date: string): Promise<DailyEntry[]> => {
@@ -759,6 +813,31 @@ export const getEntriesByDate = async (date: string): Promise<DailyEntry[]> => {
 export const getEntriesByCustomer = async (customerId: string): Promise<DailyEntry[]> => {
   const entries = await getEntriesAsync();
   return entries.filter((e) => e.customerId === customerId);
+};
+
+/** Load entries for a date range from server (avoids missing older months in summaries). */
+export const getEntriesByDateRangeAsync = async (
+  startDate: string,
+  endDate: string
+): Promise<DailyEntry[]> => {
+  const start = normalizeEntryDateStr(startDate);
+  const end = normalizeEntryDateStr(endDate);
+  const localInRange = getEntries().filter((e) => {
+    const d = normalizeEntryDateStr(e.date);
+    return d >= start && d <= end;
+  });
+
+  if (!isSupabaseConfigured()) {
+    return localInRange;
+  }
+
+  try {
+    const remoteInRange = await supabaseEntryService.getEntriesByDateRange(start, end);
+    return mergeEntryCatalogs(localInRange, remoteInRange);
+  } catch (error) {
+    console.error("getEntriesByDateRangeAsync error:", error);
+    return localInRange;
+  }
 };
 
 const filterEntriesByCustomerAndMonth = (
@@ -817,7 +896,7 @@ export const getEntriesByCustomerAndMonth = async (
     );
 
     const reconciledLocal = reconcileEntriesWithCatalog(localMonth, remoteMonth);
-    const toUpload = entriesMissingOnServer(reconciledLocal, remoteByKey);
+    const toUpload = entriesNeedingServerSync(reconciledLocal, remoteByKey);
 
     if (toUpload.length > 0) {
       await supabaseEntryService.saveEntries(toUpload);
@@ -852,17 +931,32 @@ export const saveCustomerMonthEntries = async (
     await syncLocalCustomersToSupabase();
   }
 
-  const allEntries = await getEntriesAsync();
-  const kept = allEntries.filter((e) => {
-    if (e.customerId !== customerId) return true;
-    const d = new Date(e.date + "T12:00:00");
-    return d.getFullYear() !== year || d.getMonth() !== month;
-  });
+  let resolvedMonth = dedupeEntriesByCustomerDate(
+    monthEntries.map((e) => ({ ...e, date: normalizeEntryDateStr(e.date) }))
+  );
 
-  const catalog = dedupeEntriesByCustomerDate([...kept, ...monthEntries]);
-  const resolvedMonth = reconcileEntriesWithCatalog(monthEntries, catalog);
-  const merged = dedupeEntriesByCustomerDate([...kept, ...resolvedMonth]);
-  await saveEntries(merged);
+  if (isSupabaseConfigured()) {
+    const remoteMonth = await supabaseEntryService.getEntriesByCustomerAndMonth(
+      customerId,
+      year,
+      month
+    );
+    resolvedMonth = reconcileEntriesWithCatalog(resolvedMonth, remoteMonth);
+    await supabaseEntryService.saveEntries(resolvedMonth);
+    const refreshed = await supabaseEntryService.getEntriesByCustomerAndMonth(
+      customerId,
+      year,
+      month
+    );
+    resolvedMonth =
+      refreshed.length > 0
+        ? dedupeEntriesByCustomerDate(
+            reconcileEntriesWithCatalog(resolvedMonth, refreshed)
+          )
+        : resolvedMonth;
+  }
+
+  mergeCustomerMonthIntoCache(customerId, year, month, resolvedMonth);
 };
 
 export const saveDailyEntries = async (date: string, entries: DailyEntry[]): Promise<void> => {
@@ -1255,89 +1349,17 @@ export const getPendingPayments = async (): Promise<PendingPayment[]> => {
   const pendingPayments: PendingPayment[] = [];
 
   for (const customer of customers) {
-    // Get all entries, bill items, and payments for this customer
-    const customerEntries = allEntries.filter(e => e.customerId === customer.id);
-    const customerBillItems = allBillItems.filter(item => item.customerId === customer.id);
-    const customerPayments = allPayments.filter(p => p.customerId === customer.id);
+    const customerEntries = allEntries.filter((e) => e.customerId === customer.id);
+    const customerBillItems = allBillItems.filter((item) => item.customerId === customer.id);
+    const customerPayments = allPayments.filter((p) => p.customerId === customer.id);
 
-    // Group entries and bill items by month
-    const entriesByMonth = new Map<string, typeof customerEntries>();
-    const billItemsByMonth = new Map<string, typeof customerBillItems>();
+    const { totalBill, totalPaid, remainingAmount } = computeCustomerLifetimeBalance(
+      customer,
+      customerEntries,
+      customerBillItems,
+      customerPayments
+    );
 
-    customerEntries.forEach(entry => {
-      const date = new Date(entry.date);
-      const monthKey = `${date.getFullYear()}-${date.getMonth()}`;
-      if (!entriesByMonth.has(monthKey)) {
-        entriesByMonth.set(monthKey, []);
-      }
-      entriesByMonth.get(monthKey)!.push(entry);
-    });
-
-    customerBillItems.forEach(item => {
-      const date = new Date(item.date);
-      const monthKey = `${date.getFullYear()}-${date.getMonth()}`;
-      if (!billItemsByMonth.has(monthKey)) {
-        billItemsByMonth.set(monthKey, []);
-      }
-      billItemsByMonth.get(monthKey)!.push(item);
-    });
-
-    // Get all unique months (sorted chronologically)
-    const allMonthKeys = new Set([...entriesByMonth.keys(), ...billItemsByMonth.keys()]);
-    const sortedMonths = Array.from(allMonthKeys).sort((a, b) => {
-      const [yearA, monthA] = a.split('-').map(Number);
-      const [yearB, monthB] = b.split('-').map(Number);
-      if (yearA !== yearB) return yearA - yearB;
-      return monthA - monthB;
-    });
-
-    // Calculate monthly bills chronologically (to handle carry-forward correctly)
-    // Track total paid as we process each month (each payment is counted only once)
-    let totalBill = 0;
-    let totalPaid = 0;
-    let previousBalance = 0;
-    let previousJama = 0;
-    let isFirstMonthProcessed = false;
-
-    for (const monthKey of sortedMonths) {
-      const [year, month] = monthKey.split('-').map(Number);
-      const monthEntries = entriesByMonth.get(monthKey) || [];
-      const monthBillItems = billItemsByMonth.get(monthKey) || [];
-      
-      // Get payments ONLY for this specific month
-      const monthPayments = customerPayments.filter(p => {
-        const paymentDate = new Date(p.date);
-        return paymentDate.getFullYear() === year && paymentDate.getMonth() === month;
-      });
-
-      // Calculate this month's milk amount
-      const monthLiters = monthEntries.reduce((sum, e) => sum + e.totalLtr, 0);
-      const milkAmount =
-        monthLiters * getCustomerPriceForMonth(customer, year, month);
-      const billItemsTotal = monthBillItems.reduce((sum, item) => sum + item.totalAmount, 0);
-
-      // Opening balance only included in first month
-      const openingBalance = !isFirstMonthProcessed ? (customer.openingBalance || 0) : 0;
-
-      const monthTotalBill = Math.max(
-        0,
-        previousBalance + milkAmount + billItemsTotal + openingBalance - previousJama
-      );
-      totalBill += monthTotalBill;
-
-      const monthTotalPaid = monthPayments.reduce((sum, p) => sum + p.amount, 0);
-      totalPaid += monthTotalPaid;
-
-      const monthNet = monthTotalBill - monthTotalPaid;
-      previousBalance = Math.max(0, monthNet);
-      previousJama = Math.max(0, -monthNet);
-
-      isFirstMonthProcessed = true;
-    }
-
-    const remainingAmount = Math.max(0, totalBill - totalPaid);
-
-    // Only include customers with pending payments
     if (remainingAmount > 0) {
       pendingPayments.push({
         customer,
@@ -1348,7 +1370,6 @@ export const getPendingPayments = async (): Promise<PendingPayment[]> => {
     }
   }
 
-  // Sort by remaining amount (highest first)
   return pendingPayments.sort((a, b) => b.remainingAmount - a.remainingAmount);
 };
 

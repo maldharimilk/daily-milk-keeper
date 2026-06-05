@@ -16,10 +16,10 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Customer, DailyEntry } from "@/types/milk";
-import { getCustomersAsync, getEntriesByDate, getEntriesAsync, getPendingPayments, PendingPayment } from "@/lib/storage";
+import { getCustomersAsync, getEntriesByDate, getEntriesByDateRangeAsync, getPendingPayments, PendingPayment } from "@/lib/storage";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { formatNumber, formatDecimal } from "@/lib/numberUtils";
-import { translateMonthName } from "@/lib/dayUtils";
+import { monthDateRange, translateMonthName } from "@/lib/dayUtils";
 import { getCustomerPriceForDate } from "@/lib/priceUtils";
 
 interface BillingRow {
@@ -78,19 +78,12 @@ const Billing = () => {
   };
 
   const loadMonthlyData = async () => {
-    const dateObj = new Date(selectedDate);
+    const dateObj = new Date(selectedDate + "T12:00:00");
     const year = dateObj.getFullYear();
     const month = dateObj.getMonth();
+    const { start, end } = monthDateRange(year, month);
 
-    // SUPABASE FIRST: Get all entries for this month
-    const allEntries = await getEntriesAsync();
-    const monthEntries = allEntries.filter((entry) => {
-      const entryDate = new Date(entry.date);
-      return (
-        entryDate.getFullYear() === year &&
-        entryDate.getMonth() === month
-      );
-    });
+    const monthEntries = await getEntriesByDateRangeAsync(start, end);
 
     // Calculate monthly totals (customers already loaded)
     const allCustomers = customers.length > 0 ? customers : await getCustomersAsync();
@@ -109,15 +102,10 @@ const Billing = () => {
   };
 
   const loadYearlyData = async () => {
-    const dateObj = new Date(selectedDate);
+    const dateObj = new Date(selectedDate + "T12:00:00");
     const year = dateObj.getFullYear();
 
-    // SUPABASE FIRST: Get all entries for this year
-    const allEntries = await getEntriesAsync();
-    const yearEntries = allEntries.filter((entry) => {
-      const entryDate = new Date(entry.date);
-      return entryDate.getFullYear() === year;
-    });
+    const yearEntries = await getEntriesByDateRangeAsync(`${year}-01-01`, `${year}-12-31`);
 
     // Calculate yearly totals (customers already loaded)
     const allCustomers = customers.length > 0 ? customers : await getCustomersAsync();

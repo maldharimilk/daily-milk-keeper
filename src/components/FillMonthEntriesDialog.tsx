@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Customer, DailyEntry } from "@/types/milk";
-import { saveCustomerMonthEntries } from "@/lib/storage";
+import { saveCustomerMonthEntries, normalizeEntryDateStr } from "@/lib/storage";
 import {
   buildDefaultDailyEntry,
   buildDualFormEntry,
@@ -53,7 +53,7 @@ const FillMonthEntriesDialog = ({
 }: FillMonthEntriesDialogProps) => {
   const [open, setOpen] = useState(false);
   const [rows, setRows] = useState<MonthDayRow[]>([]);
-  const [fillOnlyEmpty, setFillOnlyEmpty] = useState(true);
+  const [fillOnlyEmpty, setFillOnlyEmpty] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const { t, language } = useLanguage();
   const { toast } = useToast();
@@ -83,7 +83,9 @@ const FillMonthEntriesDialog = ({
     for (let i = 0; i < daysInMonth; i++) {
       const date = addDays(monthStart, i);
       const dateStr = format(date, "yyyy-MM-dd");
-      const existing = existingEntries.find((e) => e.date === dateStr);
+      const existing = existingEntries.find(
+        (e) => normalizeEntryDateStr(e.date) === dateStr
+      );
 
       if (existing && onlyEmpty) {
         const n = normalizeEntry(existing, customer);
@@ -150,7 +152,9 @@ const FillMonthEntriesDialog = ({
   };
 
   const rowToEntry = (row: MonthDayRow): DailyEntry => {
-    const existing = existingEntries.find((e) => e.date === row.dateStr);
+    const existing = existingEntries.find(
+      (e) => normalizeEntryDateStr(e.date) === row.dateStr
+    );
     if (row.isHoliday) {
       if (isDualMilkCustomer(customer)) {
         return formEntryToDailyEntry(
@@ -210,12 +214,20 @@ const FillMonthEntriesDialog = ({
       const entryByDate = new Map<string, DailyEntry>();
 
       if (fillOnlyEmpty) {
-        existingEntries.forEach((e) => entryByDate.set(e.date, normalizeEntry(e, customer)));
-      }
-
-      for (const row of rows) {
-        if (fillOnlyEmpty && row.hadExisting) continue;
-        entryByDate.set(row.dateStr, rowToEntry(row));
+        existingEntries.forEach((e) => {
+          entryByDate.set(
+            normalizeEntryDateStr(e.date),
+            normalizeEntry(e, customer)
+          );
+        });
+        for (const row of rows) {
+          if (row.hadExisting) continue;
+          entryByDate.set(row.dateStr, rowToEntry(row));
+        }
+      } else {
+        for (const row of rows) {
+          entryByDate.set(row.dateStr, rowToEntry(row));
+        }
       }
 
       const toSave = Array.from(entryByDate.values());

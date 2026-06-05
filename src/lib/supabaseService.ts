@@ -37,6 +37,16 @@ export const isSupabaseConfigured = (): boolean => {
 /** PostgREST returns max 1000 rows per request — paginate to load all. */
 const PAGE_SIZE = 1000;
 
+const parseDairyBrandPrices = (raw: unknown): Record<string, number> | undefined => {
+  if (!raw || typeof raw !== "object") return undefined;
+  const out: Record<string, number> = {};
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    const n = Number(val);
+    if (key && !Number.isNaN(n) && n > 0) out[key] = n;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+};
+
 const mapCustomerRow = (c: Record<string, unknown>): Customer => ({
   id: c.id as string,
   name: c.name as string,
@@ -137,6 +147,8 @@ export const supabaseUserService = {
         name: data.name || undefined,
         businessName: (data as any).business_name || undefined,
         upiId: (data as any).upi_id || undefined,
+        upiQrImage: (data as any).upi_qr_image || undefined,
+        dairyBrandDefaultPrices: parseDairyBrandPrices((data as any).dairy_brand_default_prices),
         registeredAt: data.registered_at,
         language: data.language || 'en',
         subscriptionStatus: data.subscription_status || 'inactive',
@@ -163,7 +175,7 @@ export const supabaseUserService = {
       // Use .maybeSingle() instead of .single() to handle case where user doesn't exist yet
       const { data: existingUser, error: fetchError } = await supabase
         .from('users')
-        .select('password_hash, business_name, upi_id')
+        .select('password_hash, business_name, upi_id, upi_qr_image, dairy_brand_default_prices')
         .eq('mobile', user.mobile)
         .maybeSingle();
       
@@ -212,6 +224,18 @@ export const supabaseUserService = {
         updateData.upi_id = user.upiId || null;
       } else if (existingUser?.upi_id) {
         updateData.upi_id = existingUser.upi_id; // Preserve existing
+      }
+
+      if (user.upiQrImage !== undefined) {
+        updateData.upi_qr_image = user.upiQrImage || null;
+      } else if (existingUser?.upi_qr_image) {
+        updateData.upi_qr_image = existingUser.upi_qr_image;
+      }
+
+      if (user.dairyBrandDefaultPrices !== undefined) {
+        updateData.dairy_brand_default_prices = user.dairyBrandDefaultPrices;
+      } else if (existingUser?.dairy_brand_default_prices) {
+        updateData.dairy_brand_default_prices = existingUser.dairy_brand_default_prices;
       }
       
       const { error } = await supabase
@@ -696,6 +720,44 @@ export const supabaseEntryService = {
       return allRows;
     } catch (error) {
       console.error("Error fetching customer month entries:", error);
+      return [];
+    }
+  },
+
+  /** Load entries in a date range (for billing / income summaries). */
+  async getEntriesByDateRange(startDate: string, endDate: string): Promise<DailyEntry[]> {
+    if (!isSupabaseConfigured()) return [];
+    const userId = getCurrentUserId();
+    if (!userId) return [];
+
+    try {
+      const allRows: DailyEntry[] = [];
+      let from = 0;
+
+      while (true) {
+        const { data, error } = await supabase
+          .from("daily_entries")
+          .select("*")
+          .eq("user_id", userId)
+          .gte("date", startDate)
+          .lte("date", endDate)
+          .order("date", { ascending: true })
+          .range(from, from + PAGE_SIZE - 1);
+
+        if (error) {
+          console.error("Error fetching entries by date range:", error);
+          break;
+        }
+        if (!data || data.length === 0) break;
+
+        allRows.push(...data.map((e) => mapEntryRow(e)));
+        if (data.length < PAGE_SIZE) break;
+        from += PAGE_SIZE;
+      }
+
+      return allRows;
+    } catch (error) {
+      console.error("Error fetching entries by date range:", error);
       return [];
     }
   },
