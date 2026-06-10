@@ -1,13 +1,62 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { createClient } from '@supabase/supabase-js';
 import crypto from 'crypto';
-import { verifyOTPVia2Factor } from './_verifyOtp2Factor';
 
 const supabaseUrl = process.env.SUPABASE_URL;
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const SMS_API_KEY = process.env.SMS_API_KEY || '';
 
 function hashPin(pin: string): string {
   return crypto.createHash('sha256').update(pin).digest('hex');
+}
+
+async function verifyOTPVia2Factor(
+  mobile: string,
+  otp: string,
+  sessionId?: string
+): Promise<{ success: boolean; message?: string }> {
+  try {
+    if (!SMS_API_KEY) {
+      return { success: false, message: '2Factor.in API key not configured' };
+    }
+
+    const cleanedMobile = mobile.replace(/\D/g, '');
+
+    if (sessionId) {
+      const sessionUrl = `https://2factor.in/API/V1/${SMS_API_KEY}/SMS/VERIFY/${sessionId}/${otp}`;
+      const sessionResponse = await fetch(sessionUrl);
+      const sessionData = await sessionResponse.json();
+      if (
+        sessionData.Status === 'Success' &&
+        (sessionData.Details === 'OTP Matched' || sessionData.details === 'OTP Matched')
+      ) {
+        return { success: true, message: 'OTP verified successfully' };
+      }
+    }
+
+    const verifyUrls = [
+      `https://2factor.in/API/V1/${SMS_API_KEY}/SMS/VERIFY3/91${cleanedMobile}/${otp}`,
+      `https://2factor.in/API/V1/${SMS_API_KEY}/SMS/VERIFY3/${cleanedMobile}/${otp}`,
+    ];
+
+    let lastError = 'OTP verification failed';
+    for (const url of verifyUrls) {
+      const response = await fetch(url);
+      const data = await response.json();
+      if (
+        data.Status === 'Success' &&
+        (data.Details === 'OTP Matched' || data.details === 'OTP Matched')
+      ) {
+        return { success: true, message: 'OTP verified successfully' };
+      }
+      lastError = data.Details || data.details || data.Message || data.message || lastError;
+    }
+
+    return { success: false, message: lastError };
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'OTP verification failed';
+    return { success: false, message };
+  }
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -38,15 +87,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   if (!supabaseUrl || !supabaseServiceKey) {
-    console.error('❌ Supabase configuration missing');
-    return res.status(500).json({ 
-      error: 'Supabase not configured',
-      details: {
-        supabaseUrl: supabaseUrl ? 'SET' : 'NOT SET',
-        supabaseServiceKey: supabaseServiceKey ? 'SET' : 'NOT SET',
-        message: 'Please add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY to Vercel environment variables and redeploy'
-      }
-    });
+    return res.status(500).json({ error: 'Supabase not configured' });
   }
 
   try {
@@ -63,7 +104,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       .maybeSingle();
 
     if (fetchError) {
-      console.error('Error fetching user for PIN reset:', fetchError);
       return res.status(500).json({ error: 'Failed to look up user' });
     }
 
@@ -81,26 +121,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       .maybeSingle();
 
     if (updateError) {
-      console.error('Error resetting PIN:', updateError);
       return res.status(500).json({ error: 'Failed to reset PIN: ' + updateError.message });
     }
 
-    if (!updatedUser?.password_hash) {
-      console.error('PIN reset updated 0 rows for mobile:', cleanedMobile);
-      return res.status(500).json({ error: 'Could not update PIN. User record may be missing.' });
-    }
-
-    if (updatedUser.password_hash !== pinHash) {
-      console.error('PIN hash mismatch after reset for', cleanedMobile);
+    if (!updatedUser?.password_hash || updatedUser.password_hash !== pinHash) {
       return res.status(500).json({ error: 'PIN was not saved properly. Please try again.' });
     }
 
-    return res.status(200).json({ 
+    return res.status(200).json({
       success: true,
-      message: 'PIN reset successfully' 
+      message: 'PIN reset successfully',
     });
   } catch (error: unknown) {
-    console.error('Error in reset-pin:', error);
     const message = error instanceof Error ? error.message : 'Internal server error';
     return res.status(500).json({ error: message });
   }
