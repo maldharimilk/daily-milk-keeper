@@ -232,7 +232,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (smsResult.success) {
       return res.status(200).json({ 
         success: true, 
-        message: smsResult.message || 'OTP sent successfully via SMS' 
+        message: smsResult.message || 'OTP sent successfully via SMS',
+        sessionId: (smsResult as { sessionId?: string }).sessionId,
       });
     } else {
       // OTP generated but SMS failed - return OTP for testing

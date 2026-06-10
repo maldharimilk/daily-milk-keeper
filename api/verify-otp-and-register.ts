@@ -1,49 +1,14 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { createClient } from '@supabase/supabase-js';
 import crypto from 'crypto';
+import { verifyOTPVia2Factor } from './verifyOtp2Factor';
 
 const supabaseUrl = process.env.SUPABASE_URL;
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-const SMS_API_KEY = process.env.SMS_API_KEY || '';
 
 // Hash PIN using SHA-256 (same as frontend)
 function hashPin(pin: string): string {
   return crypto.createHash('sha256').update(pin).digest('hex');
-}
-
-// Verify OTP using 2Factor.in VERIFY3
-async function verifyOTPVia2Factor(mobile: string, otp: string): Promise<{ success: boolean; message?: string }> {
-  try {
-    if (!SMS_API_KEY) {
-      return { success: false, message: '2Factor.in API key not configured' };
-    }
-
-    const url = `https://2factor.in/API/V1/${SMS_API_KEY}/SMS/VERIFY3/91${mobile}/${otp}`;
-    
-    const response = await fetch(url, {
-      method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-    });
-
-    const responseText = await response.text();
-    let data;
-    try {
-      data = JSON.parse(responseText);
-    } catch (e) {
-      return { success: false, message: `Invalid response from 2Factor.in: ${responseText}` };
-    }
-    
-    if (data.Status === 'Success' && (data.Details === 'OTP Matched' || data.details === 'OTP Matched')) {
-      return { success: true, message: 'OTP verified successfully' };
-    } else {
-      return { success: false, message: data.Details || data.details || 'OTP verification failed' };
-    }
-  } catch (error: any) {
-    console.error('Error verifying OTP:', error);
-    return { success: false, message: error.message || 'OTP verification failed' };
-  }
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -51,7 +16,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const { mobile, otp, name, pin } = req.body;
+  const { mobile, otp, name, pin, sessionId } = req.body;
 
   if (!mobile || !otp || !pin) {
     return res.status(400).json({ error: 'Mobile, OTP, and PIN are required' });
@@ -84,7 +49,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   try {
     // Step 1: Verify OTP
-    const otpResult = await verifyOTPVia2Factor(cleanedMobile, otp);
+    const otpResult = await verifyOTPVia2Factor(cleanedMobile, String(otp), sessionId);
     if (!otpResult.success) {
       return res.status(400).json({ error: otpResult.message || 'Invalid OTP' });
     }

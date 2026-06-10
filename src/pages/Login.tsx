@@ -62,6 +62,15 @@ const Login = () => {
     }
   }, [resendTimer]);
 
+  // Restore PIN reset flow after page refresh
+  useEffect(() => {
+    const cleaned = mobile.replace(/\D/g, "");
+    if (cleaned.length === 10 && otpService.isPinReset(cleaned)) {
+      setIsResettingPin(true);
+      setIsNewMobileUser(false);
+    }
+  }, [mobile]);
+
   // Clear logout flag on mount if present
   useEffect(() => {
     if (localStorage.getItem("logout_flag") === "true") {
@@ -140,7 +149,8 @@ const Login = () => {
       
       // 🆕 NEW USER → SEND OTP (ONLY if user doesn't exist)
       setIsNewMobileUser(true);
-      sessionStorage.removeItem(`otp_${cleanedMobile}`);
+      otpService.clearPinReset(cleanedMobile);
+      otpService.clearSession(cleanedMobile);
       
       const otpResult = await otpService.sendOTP(cleanedMobile);
       
@@ -191,8 +201,12 @@ const Login = () => {
       return;
     }
 
+    const cleanedMobile = mobile.replace(/\D/g, "");
+    const pinResetFlow = isResettingPin || otpService.isPinReset(cleanedMobile);
+
     // PIN reset verifies OTP once in /api/reset-pin (2Factor OTPs are single-use)
-    if (isResettingPin) {
+    if (pinResetFlow) {
+      setIsResettingPin(true);
       setMobileStep("password");
       toast({
         title: t("login.otpVerified"),
@@ -202,7 +216,6 @@ const Login = () => {
     }
 
     setIsLoading(true);
-    const cleanedMobile = mobile.replace(/\D/g, "");
     const result = await otpService.verifyOTP(cleanedMobile, otp);
     setIsLoading(false);
 
@@ -235,9 +248,12 @@ const Login = () => {
     // Clear logout flag when user explicitly tries to login
     localStorage.removeItem("logout_flag");
     e.preventDefault();
+
+    const cleanedMobile = mobile.replace(/\D/g, "");
+    const pinResetFlow = isResettingPin || otpService.isPinReset(cleanedMobile);
     
     // 🚫 SAFETY NET: Block registration for existing users (unless resetting PIN)
-    if (isNewMobileUser === false && !isResettingPin) {
+    if (isNewMobileUser === false && !pinResetFlow) {
       toast({
         title: "Login required",
         description: "This number is already registered. Please login with PIN.",
@@ -267,8 +283,6 @@ const Login = () => {
 
     setIsLoading(true);
     
-    const cleanedMobile = mobile.replace(/\D/g, "");
-    
     // Get OTP from state (should be verified already)
     if (!otp) {
       toast({
@@ -284,21 +298,24 @@ const Login = () => {
     // New user → /api/verify-otp-and-register
     // Existing user resetting PIN → /api/reset-pin
     try {
-      const apiEndpoint = isResettingPin 
+      const apiEndpoint = pinResetFlow 
         ? '/api/reset-pin' 
         : '/api/verify-otp-and-register';
       
-      const requestBody = isResettingPin
+      const sessionId = otpService.getSessionId(cleanedMobile);
+      const requestBody = pinResetFlow
         ? {
             mobile: cleanedMobile,
             otp: otp,
             pin: mobilePassword,
+            sessionId,
           }
         : {
             mobile: cleanedMobile,
             otp: otp,
             name: mobileName.trim() || undefined,
             pin: mobilePassword,
+            sessionId,
           };
       
       const response = await fetch(apiEndpoint, {
@@ -310,11 +327,12 @@ const Login = () => {
       const data = await response.json();
 
       if (!response.ok || !data.success) {
-        throw new Error(data.error || (isResettingPin ? 'PIN reset failed' : 'Registration failed'));
+        throw new Error(data.error || (pinResetFlow ? 'PIN reset failed' : 'Registration failed'));
       }
 
-      const wasReset = isResettingPin;
+      const wasReset = pinResetFlow;
       setIsResettingPin(false);
+      otpService.clearAll(cleanedMobile);
 
       // Create user object for local storage (without passwordHash for security)
       const newUser = {
@@ -344,8 +362,8 @@ const Login = () => {
     } catch (error: any) {
       setIsLoading(false);
       toast({
-        title: isResettingPin ? "PIN Reset Failed" : "Registration Failed",
-        description: error.message || (isResettingPin ? "Failed to reset PIN. Please try again." : "Failed to register. Please try again."),
+        title: pinResetFlow ? "PIN Reset Failed" : "Registration Failed",
+        description: error.message || (pinResetFlow ? "Failed to reset PIN. Please try again." : "Failed to register. Please try again."),
         variant: "destructive",
       });
     }
@@ -446,7 +464,7 @@ const Login = () => {
     if (resendTimer > 0) return;
     setIsLoading(true);
     const cleanedMobile = mobile.replace(/\D/g, "");
-    sessionStorage.removeItem(`otp_${cleanedMobile}`);
+    otpService.clearSession(cleanedMobile);
     const result = await otpService.resendOTP(cleanedMobile);
     setIsLoading(false);
 
@@ -585,6 +603,7 @@ const Login = () => {
                           setOtp("");
                           setIsNewMobileUser(null);
                           setIsResettingPin(false);
+                          otpService.clearPinReset(mobile.replace(/\D/g, ""));
                         }}
                         className="h-10 sm:h-11 text-xs sm:text-sm px-3 sm:px-4 whitespace-nowrap"
                       >
@@ -700,6 +719,7 @@ const Login = () => {
                     <Input
                       id="mobilePassword"
                       type="password"
+                      autoComplete="new-password"
                       placeholder={t("login.password.placeholder")}
                       value={mobilePassword}
                       onChange={(e) => setMobilePassword(e.target.value.replace(/\D/g, "").slice(0, 6))}
@@ -721,6 +741,7 @@ const Login = () => {
                     <Input
                       id="confirmMobilePassword"
                       type="password"
+                      autoComplete="new-password"
                       placeholder={t("login.password.confirm.placeholder")}
                       value={confirmMobilePassword}
                       onChange={(e) => setConfirmMobilePassword(e.target.value.replace(/\D/g, "").slice(0, 6))}
@@ -784,6 +805,7 @@ const Login = () => {
                     <Input
                       id="mobilePasswordLogin"
                       type="password"
+                      autoComplete="current-password"
                       placeholder={t("login.password.placeholder")}
                       value={mobilePassword}
                       onChange={(e) => setMobilePassword(e.target.value.replace(/\D/g, "").slice(0, 6))}
@@ -812,12 +834,13 @@ const Login = () => {
                       size="sm"
                       onClick={async () => {
                         // Forgot PIN flow - existing user resetting PIN
-                        setIsNewMobileUser(false); // VERY IMPORTANT - mark as existing user
-                        setIsResettingPin(true); // Mark as PIN reset flow
+                        setIsNewMobileUser(false);
+                        setIsResettingPin(true);
                         setIsLoading(true);
                         
                         const cleanedMobile = mobile.replace(/\D/g, "");
-                        sessionStorage.removeItem(`otp_${cleanedMobile}`);
+                        otpService.clearSession(cleanedMobile);
+                        otpService.markPinReset(cleanedMobile);
                         const result = await otpService.sendOTP(cleanedMobile);
                         
                         setIsLoading(false);
