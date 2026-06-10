@@ -18,7 +18,7 @@ async function verifyOTPVia2Factor(mobile: string, otp: string): Promise<{ succe
       return { success: false, message: '2Factor.in API key not configured' };
     }
 
-    const url = `https://2factor.in/API/V1/${SMS_API_KEY}/SMS/VERIFY3/91${mobile}/${otp}`;
+    let url = `https://2factor.in/API/V1/${SMS_API_KEY}/SMS/VERIFY3/91${mobile}/${otp}`;
     
     const response = await fetch(url, {
       method: 'GET',
@@ -37,9 +37,35 @@ async function verifyOTPVia2Factor(mobile: string, otp: string): Promise<{ succe
     
     if (data.Status === 'Success' && (data.Details === 'OTP Matched' || data.details === 'OTP Matched')) {
       return { success: true, message: 'OTP verified successfully' };
-    } else {
-      return { success: false, message: data.Details || data.details || 'OTP verification failed' };
     }
+
+    const errorMsg = data.Details || data.details || data.Message || data.message || 'OTP verification failed';
+
+    // Retry without country code (some 2Factor setups expect 10-digit number only)
+    const urlWithoutCountry = `https://2factor.in/API/V1/${SMS_API_KEY}/SMS/VERIFY3/${mobile}/${otp}`;
+    try {
+      const response2 = await fetch(urlWithoutCountry, {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+      });
+
+      const responseText2 = await response2.text();
+      let data2;
+      try {
+        data2 = JSON.parse(responseText2);
+        if (data2.Status === 'Success' && (data2.Details === 'OTP Matched' || data2.details === 'OTP Matched')) {
+          return { success: true, message: 'OTP verified successfully' };
+        }
+      } catch (e) {
+        // fall through to original error
+      }
+    } catch (error2) {
+      console.error('2Factor.in VERIFY3 Error (no country code):', error2);
+    }
+
+    return { success: false, message: errorMsg };
   } catch (error: any) {
     console.error('Error verifying OTP:', error);
     return { success: false, message: error.message || 'OTP verification failed' };
@@ -55,6 +81,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   if (!mobile || !otp || !pin) {
     return res.status(400).json({ error: 'Mobile, OTP, and PIN are required' });
+  }
+
+  const otpStr = String(otp);
+  if (!/^\d{6}$/.test(otpStr)) {
+    return res.status(400).json({ error: 'Invalid OTP format. OTP must be 6 digits.' });
   }
 
   if (pin.length < 4 || pin.length > 6) {
@@ -84,7 +115,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   try {
     // Step 1: Verify OTP
-    const otpResult = await verifyOTPVia2Factor(cleanedMobile, otp);
+    const otpResult = await verifyOTPVia2Factor(cleanedMobile, otpStr);
     if (!otpResult.success) {
       return res.status(400).json({ error: otpResult.message || 'Invalid OTP' });
     }

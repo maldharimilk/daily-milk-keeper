@@ -109,17 +109,24 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(400).json({ error: 'Mobile and OTP are required' });
     }
 
+    const cleanedMobile = String(mobile).replace(/\D/g, '');
+    if (!/^[6-9]\d{9}$/.test(cleanedMobile)) {
+      return res.status(400).json({ error: 'Invalid mobile number' });
+    }
+
+    const otpStr = String(otp);
+
     // Validate OTP format
-    if (!/^\d{6}$/.test(otp)) {
+    if (!/^\d{6}$/.test(otpStr)) {
       return res.status(400).json({ error: 'Invalid OTP format. OTP must be 6 digits.' });
     }
 
     // Verify OTP using 2Factor.in VERIFY3 (works with AUTOGEN)
-    console.log(`🔍 Verifying OTP for ${mobile}`);
-    const verifyResult = await verifyOTPVia2Factor(mobile, otp);
+    console.log(`🔍 Verifying OTP for ${cleanedMobile}`);
+    const verifyResult = await verifyOTPVia2Factor(cleanedMobile, otpStr);
 
     if (verifyResult.success) {
-      console.log(`✅ OTP verified successfully for ${mobile}`);
+      console.log(`✅ OTP verified successfully for ${cleanedMobile}`);
       return res.status(200).json({ 
         success: true, 
         message: verifyResult.message || 'OTP verified successfully' 
@@ -127,7 +134,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     // OTP verification failed
-    console.log(`❌ OTP verification failed for ${mobile}: ${verifyResult.message || 'Invalid OTP'}`);
+    console.log(`❌ OTP verification failed for ${cleanedMobile}: ${verifyResult.message || 'Invalid OTP'}`);
     return res.status(400).json({ 
       success: false, 
       error: verifyResult.message || 'OTP mismatch or expired' 

@@ -140,6 +140,7 @@ const Login = () => {
       
       // 🆕 NEW USER → SEND OTP (ONLY if user doesn't exist)
       setIsNewMobileUser(true);
+      sessionStorage.removeItem(`otp_${cleanedMobile}`);
       
       const otpResult = await otpService.sendOTP(cleanedMobile);
       
@@ -186,6 +187,16 @@ const Login = () => {
         title: t("login.otp.required"),
         description: t("login.otp.invalid"),
         variant: "destructive",
+      });
+      return;
+    }
+
+    // PIN reset verifies OTP once in /api/reset-pin (2Factor OTPs are single-use)
+    if (isResettingPin) {
+      setMobileStep("password");
+      toast({
+        title: t("login.otpVerified"),
+        description: "Enter your new PIN below",
       });
       return;
     }
@@ -333,8 +344,8 @@ const Login = () => {
     } catch (error: any) {
       setIsLoading(false);
       toast({
-        title: "Registration Failed",
-        description: error.message || "Failed to register. Please try again.",
+        title: isResettingPin ? "PIN Reset Failed" : "Registration Failed",
+        description: error.message || (isResettingPin ? "Failed to reset PIN. Please try again." : "Failed to register. Please try again."),
         variant: "destructive",
       });
     }
@@ -435,14 +446,20 @@ const Login = () => {
     if (resendTimer > 0) return;
     setIsLoading(true);
     const cleanedMobile = mobile.replace(/\D/g, "");
+    sessionStorage.removeItem(`otp_${cleanedMobile}`);
     const result = await otpService.resendOTP(cleanedMobile);
     setIsLoading(false);
 
     if (result.success) {
       setResendTimer(60);
+      if (result.otp) {
+        sessionStorage.setItem(`otp_${cleanedMobile}`, result.otp);
+      }
       toast({
         title: t("login.otpSent"),
-        description: t("login.otpSentDesc"),
+        description: result.otp
+          ? `OTP: ${result.otp} (SMS service not configured)`
+          : t("login.otpSentDesc"),
       });
     } else {
       toast({
@@ -567,6 +584,7 @@ const Login = () => {
                           setMobileStep("mobile");
                           setOtp("");
                           setIsNewMobileUser(null);
+                          setIsResettingPin(false);
                         }}
                         className="h-10 sm:h-11 text-xs sm:text-sm px-3 sm:px-4 whitespace-nowrap"
                       >
@@ -799,6 +817,7 @@ const Login = () => {
                         setIsLoading(true);
                         
                         const cleanedMobile = mobile.replace(/\D/g, "");
+                        sessionStorage.removeItem(`otp_${cleanedMobile}`);
                         const result = await otpService.sendOTP(cleanedMobile);
                         
                         setIsLoading(false);

@@ -76,7 +76,7 @@ export const otpService = {
   },
 
   // Resend OTP
-  async resendOTP(mobile: string): Promise<{ success: boolean; message?: string }> {
+  async resendOTP(mobile: string): Promise<{ success: boolean; message?: string; otp?: string }> {
     return this.sendOTP(mobile);
   },
 };
