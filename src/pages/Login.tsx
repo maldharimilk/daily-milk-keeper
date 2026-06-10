@@ -27,6 +27,15 @@ import type { User } from "@/lib/storage";
 import { supabaseUserService } from "@/lib/supabaseService";
 import PWAInstallButton from "@/components/PWAInstallButton";
 
+async function parseApiResponse(response: Response): Promise<Record<string, unknown>> {
+  const text = await response.text();
+  try {
+    return text ? JSON.parse(text) : {};
+  } catch {
+    throw new Error(text.trim().slice(0, 120) || `Server error (${response.status})`);
+  }
+}
+
 const Login = () => {
   // Mobile OTP states
   const [mobile, setMobile] = useState("");
@@ -324,10 +333,10 @@ const Login = () => {
         body: JSON.stringify(requestBody),
       });
 
-      const data = await response.json();
+      const data = await parseApiResponse(response);
 
       if (!response.ok || !data.success) {
-        throw new Error(data.error || (pinResetFlow ? 'PIN reset failed' : 'Registration failed'));
+        throw new Error(String(data.error || (pinResetFlow ? 'PIN reset failed' : 'Registration failed')));
       }
 
       const wasReset = pinResetFlow;
@@ -399,13 +408,13 @@ const Login = () => {
         }),
       });
 
-      const data = await response.json();
+      const data = await parseApiResponse(response);
       setIsLoading(false);
 
       if (!response.ok || !data.success) {
         toast({
           title: t("login.password.incorrect"),
-          description: data.error || "Incorrect PIN or user not found",
+          description: String(data.error || "Incorrect PIN or user not found"),
           variant: "destructive",
         });
         return;
@@ -542,6 +551,7 @@ const Login = () => {
                     <Input
                       id="mobile"
                       type="tel"
+                      autoComplete="tel"
                       placeholder={t("login.mobile.placeholder")}
                       value={mobile}
                       onChange={(e) => setMobile(formatMobile(e.target.value))}
@@ -561,6 +571,7 @@ const Login = () => {
                       <Input
                         id="mobileName"
                         type="text"
+                        autoComplete="name"
                         placeholder={t("login.name.placeholder")}
                         value={mobileName}
                         onChange={(e) => setMobileName(e.target.value)}
@@ -703,6 +714,7 @@ const Login = () => {
                     <Input
                       id="mobileName"
                       type="text"
+                      autoComplete="name"
                       placeholder={t("login.name.placeholder")}
                       value={mobileName}
                       onChange={(e) => setMobileName(e.target.value)}

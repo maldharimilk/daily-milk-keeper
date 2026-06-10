@@ -2,7 +2,7 @@
 // Prefers session VERIFY (AUTOGEN), falls back to VERIFY3
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { verifyOTPVia2Factor } from './verifyOtp2Factor';
+import { verifyOTPVia2Factor } from './_verifyOtp2Factor';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') {

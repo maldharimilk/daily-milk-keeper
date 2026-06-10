@@ -1,7 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { createClient } from '@supabase/supabase-js';
 import crypto from 'crypto';
-import { verifyOTPVia2Factor } from './verifyOtp2Factor';
+import { verifyOTPVia2Factor } from './_verifyOtp2Factor';
 
 const supabaseUrl = process.env.SUPABASE_URL;
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -26,7 +26,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(400).json({ error: 'Invalid OTP format. OTP must be 6 digits.' });
   }
 
-  if (pin.length < 4 || pin.length > 6) {
+  const pinStr = String(pin);
+  if (pinStr.length < 4 || pinStr.length > 6) {
     return res.status(400).json({ error: 'PIN must be 4-6 digits' });
   }
 
@@ -70,7 +71,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(404).json({ error: 'User not found. Please register first.' });
     }
 
-    const pinHash = hashPin(String(pin));
+    const pinHash = hashPin(pinStr);
 
     const { data: updatedUser, error: updateError } = await supabase
       .from('users')
