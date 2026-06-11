@@ -312,6 +312,14 @@ export const translations = {
     "detail.fillMonthSave": "Save month",
     "detail.fillMonthSaved": "Month saved",
     "detail.fillMonthSavedDesc": "{count} days saved for this customer",
+    "detail.duplicateEntriesFound":
+      "Milk entries for this month were saved under another profile named \"{name}\" ({count} days). Link them to this customer?",
+    "detail.linkEntries": "Link entries",
+    "detail.linkEntriesSuccess": "Milk entries linked",
+    "detail.linkEntriesSuccessDesc": "{count} day(s) are now on this customer.",
+    "detail.linkEntriesFailed": "Could not link entries",
+    "detail.noEntriesHint":
+      "No milk saved this month. Use Daily Entry or Fill whole month below.",
     "detail.fillMonthPreview": "Will save {days} days ({holidays} holidays)",
     "detail.holidayShort": "Off",
     "detail.tapDayToEdit": "Tap any day in the table to change morning/evening liters",
@@ -1016,6 +1024,14 @@ export const translations = {
     "detail.fillMonthSave": "મહિનો સાચવો",
     "detail.fillMonthSaved": "મહિનો સાચવાયો",
     "detail.fillMonthSavedDesc": "આ ગ્રાહક માટે {count} દિવસ સાચવાયા",
+    "detail.duplicateEntriesFound":
+      "આ મહિનાની દૂધની એન્ટ્રી બીજી પ્રોફાઇલ \"{name}\" પર સાચવાયેલી છે ({count} દિવસ). આ ગ્રાહક સાથે જોડવી?",
+    "detail.linkEntries": "એન્ટ્રી જોડો",
+    "detail.linkEntriesSuccess": "દૂધની એન્ટ્રી જોડાઈ",
+    "detail.linkEntriesSuccessDesc": "{count} દિવસ હવે આ ગ્રાહક પર છે.",
+    "detail.linkEntriesFailed": "એન્ટ્રી જોડી શકાઈ નહીં",
+    "detail.noEntriesHint":
+      "આ મહિને દૂધ સાચવ્યું નથી. નીચે Daily Entry અથવા Fill whole month વાપરો.",
     "detail.fillMonthPreview": "{days} દિવસ સાચવાશે ({holidays} રજા)",
     "detail.holidayShort": "રજા",
     "detail.tapDayToEdit": "સવાર/સાંજ લિટર બદલવા માટે કોઈ પણ દિવસ પર ટેપ કરો",

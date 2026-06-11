@@ -800,6 +800,32 @@ export const supabaseEntryService = {
     }
   },
 
+  /** Move all milk entries from one customer profile to another (duplicate profile fix). */
+  async reassignEntriesCustomerId(
+    fromCustomerId: string,
+    toCustomerId: string
+  ): Promise<{ error: unknown; count?: number }> {
+    if (!isSupabaseConfigured()) {
+      return { error: new Error('Supabase not configured') };
+    }
+    const userId = getCurrentUserId();
+    if (!userId) return { error: new Error('User not found') };
+
+    try {
+      const { data, error } = await supabase
+        .from('daily_entries')
+        .update({ customer_id: toCustomerId })
+        .eq('user_id', userId)
+        .eq('customer_id', fromCustomerId)
+        .select('id');
+
+      if (error) return { error };
+      return { error: null, count: data?.length ?? 0 };
+    } catch (error) {
+      return { error };
+    }
+  },
+
   // Optimized save for specific date (used by saveDailyEntries)
   async saveEntriesForDate(date: string, entries: any[], userId: string): Promise<{ error: any }> {
     if (!isSupabaseConfigured()) return { error: 'Supabase not configured' };

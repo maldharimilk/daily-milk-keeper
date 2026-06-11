@@ -22,7 +22,6 @@ import {
   getEntriesByDateRangeAsync,
   getPendingPayments,
   PendingPayment,
-  syncAllUserDataToSupabase,
 } from "@/lib/storage";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { formatNumber, formatDecimal } from "@/lib/numberUtils";
@@ -48,15 +47,12 @@ const Billing = () => {
   const [showPendingPayments, setShowPendingPayments] = useState(false);
   const { t, language } = useLanguage();
 
+  // Read-only load — do not sync/upload entries on open (prevents cache overwriting server).
   useEffect(() => {
-    syncAllUserDataToSupabase()
-      .catch(console.error)
-      .finally(() => {
-        loadBillingData();
-        loadMonthlyData();
-        loadYearlyData();
-        loadPendingPayments();
-      });
+    loadBillingData();
+    loadMonthlyData();
+    loadYearlyData();
+    loadPendingPayments();
   }, [selectedDate]);
 
   const loadBillingData = async () => {

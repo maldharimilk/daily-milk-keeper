@@ -28,7 +28,20 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { Customer, DailyEntry, Payment, BillItem } from "@/types/milk";
-import { getCustomersAsync, getEntriesByCustomer, getEntriesByCustomerAndMonth, getPaymentsByCustomer, getBillItemsByCustomer, getBillItemsByCustomerAndMonth, deleteBillItem, deletePayment, updateCustomer, syncAllUserDataToSupabase } from "@/lib/storage";
+import {
+  getCustomersAsync,
+  getEntriesByCustomer,
+  getEntriesByCustomerAndMonth,
+  getPaymentsByCustomer,
+  getBillItemsByCustomer,
+  getBillItemsByCustomerAndMonth,
+  deleteBillItem,
+  deletePayment,
+  updateCustomer,
+  syncAllUserDataToSupabase,
+  findEntriesOnDuplicateProfile,
+  reassignCustomerMilkEntries,
+} from "@/lib/storage";
 import { isSupabaseConfigured, supabaseCustomerService } from "@/lib/supabaseService";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { formatNumber, formatDecimal } from "@/lib/numberUtils";
@@ -69,6 +82,11 @@ const CustomerDetail = () => {
   const [isSharingWhatsApp, setIsSharingWhatsApp] = useState(false);
   const [copied, setCopied] = useState(false);
   const [editDay, setEditDay] = useState<MonthlyDayClick | null>(null);
+  const [duplicateRepair, setDuplicateRepair] = useState<{
+    duplicateCustomer: Customer;
+    entryCount: number;
+  } | null>(null);
+  const [isLinkingEntries, setIsLinkingEntries] = useState(false);
   const { toast } = useToast();
 
   useEffect(() => {
@@ -97,6 +115,17 @@ const CustomerDetail = () => {
         currentDate.getMonth()
       );
       setEntries(monthEntries);
+
+      if (monthEntries.length === 0 && customer) {
+        const dup = await findEntriesOnDuplicateProfile(
+          customer,
+          currentDate.getFullYear(),
+          currentDate.getMonth()
+        );
+        setDuplicateRepair(dup);
+      } else {
+        setDuplicateRepair(null);
+      }
       
       // Load all payments for this customer (not just current month)
       const customerPayments = await getPaymentsByCustomer(id);
@@ -143,6 +172,34 @@ const CustomerDetail = () => {
       loadData();
     }
   }, [id, currentDate, customer]);
+
+  const handleLinkDuplicateEntries = async () => {
+    if (!id || !duplicateRepair) return;
+    setIsLinkingEntries(true);
+    try {
+      const moved = await reassignCustomerMilkEntries(
+        duplicateRepair.duplicateCustomer.id,
+        id
+      );
+      setDuplicateRepair(null);
+      await loadData();
+      toast({
+        title: t("detail.linkEntriesSuccess"),
+        description: t("detail.linkEntriesSuccessDesc").replace(
+          "{count}",
+          String(moved)
+        ),
+      });
+    } catch (error) {
+      console.error("Link entries failed:", error);
+      toast({
+        title: t("detail.linkEntriesFailed"),
+        variant: "destructive",
+      });
+    } finally {
+      setIsLinkingEntries(false);
+    }
+  };
 
   const handlePrevMonth = () => {
     setCurrentDate((prev) => subMonths(prev, 1));
@@ -783,6 +840,32 @@ const CustomerDetail = () => {
               </div>
             </CardContent>
           </Card>
+        )}
+
+        {duplicateRepair && (
+          <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-800 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <p className="text-sm text-amber-900 dark:text-amber-100">
+              {t("detail.duplicateEntriesFound")
+                .replace("{name}", duplicateRepair.duplicateCustomer.name)
+                .replace("{count}", String(duplicateRepair.entryCount))}
+            </p>
+            <Button
+              type="button"
+              variant="default"
+              size="sm"
+              disabled={isLinkingEntries}
+              onClick={handleLinkDuplicateEntries}
+              className="shrink-0"
+            >
+              {isLinkingEntries ? "..." : t("detail.linkEntries")}
+            </Button>
+          </div>
+        )}
+
+        {entries.length === 0 && !duplicateRepair && (
+          <p className="mb-4 text-sm text-muted-foreground text-center px-2">
+            {t("detail.noEntriesHint")}
+          </p>
         )}
 
         {/* Monthly Table */}

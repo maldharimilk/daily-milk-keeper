@@ -292,6 +292,12 @@ export const normalizeEntryDateStr = (date: string): string =>
 const parseEntryDate = (date: string): Date =>
   new Date(normalizeEntryDateStr(date) + "T12:00:00");
 
+/** Dev trace: which code path wrote milk entries (check console when totals change unexpectedly). */
+const logEntryWrite = (label: string, detail?: string) => {
+  const stack = new Error().stack?.split("\n").slice(2, 6).join("\n") ?? "";
+  console.warn(`[Maldhari entry write] ${label}${detail ? ` — ${detail}` : ""}`, stack);
+};
+
 /** Merge local + server customers (server wins on same id; keeps local-only until synced). */
 export const mergeCustomerCatalogs = (local: Customer[], remote: Customer[]): Customer[] => {
   const map = new Map<string, Customer>();
@@ -354,18 +360,16 @@ const mergeEntryCatalogs = (local: DailyEntry[], remote: DailyEntry[]): DailyEnt
   return Array.from(map.values());
 };
 
-/** Upload rows missing on server OR whose liters differ (month edit / daily entry updates). */
-const entriesNeedingServerSync = (
+/** Local rows not yet on server (safe to upload on sync). */
+const entriesMissingOnServer = (
   local: DailyEntry[],
   remoteByKey: Map<string, DailyEntry>
 ): DailyEntry[] =>
-  local.filter((entry) => {
-    const remote = remoteByKey.get(entryDayKey(entry.customerId, entry.date));
-    if (!remote) return true;
-    return !entryValuesEqual(entry, remote);
-  });
+  local.filter(
+    (entry) => !remoteByKey.has(entryDayKey(entry.customerId, entry.date))
+  );
 
-/** Upload local daily entries missing on Supabase (prevents data loss after failed saves). */
+/** Pull server entries; upload only local rows missing on server (never overwrite server on open). */
 export const syncLocalEntriesToSupabase = async (): Promise<DailyEntry[]> => {
   if (!isSupabaseConfigured()) return getEntries();
 
@@ -381,27 +385,24 @@ export const syncLocalEntriesToSupabase = async (): Promise<DailyEntry[]> => {
   );
 
   const reconciledLocal = reconcileEntriesWithCatalog(localEntries, remoteEntries);
-  const toUpload = entriesNeedingServerSync(reconciledLocal, remoteByKey);
+  const missingOnServer = entriesMissingOnServer(reconciledLocal, remoteByKey);
 
-  if (toUpload.length === 0) {
-    const merged = mergeEntryCatalogs(reconciledLocal, remoteEntries);
-    localStorage.setItem(ENTRIES_KEY, JSON.stringify(merged));
-    return merged;
-  }
-
-  console.log(
-    `syncLocalEntriesToSupabase: uploading ${toUpload.length} entry/entries for ${currentUser.mobile}`
-  );
-
-  await supabaseEntryService.saveEntries(toUpload);
-
-  const refreshed = await supabaseEntryService.getEntries();
-  if (refreshed.length > 0) {
+  if (missingOnServer.length > 0) {
+    logEntryWrite(
+      "syncLocalEntriesToSupabase → supabaseEntryService.saveEntries",
+      `${missingOnServer.length} new row(s) for ${currentUser.mobile}`
+    );
+    await supabaseEntryService.saveEntries(missingOnServer);
+    const refreshed = await supabaseEntryService.getEntries();
     const merged = mergeEntryCatalogs(reconciledLocal, refreshed);
     localStorage.setItem(ENTRIES_KEY, JSON.stringify(merged));
     return merged;
   }
-  return mergeEntryCatalogs(reconciledLocal, remoteEntries);
+
+  // Server wins when local liters differ — avoids phone vs laptop overwriting each other.
+  const merged = mergeEntryCatalogs(reconciledLocal, remoteEntries);
+  localStorage.setItem(ENTRIES_KEY, JSON.stringify(merged));
+  return merged;
 };
 
 /** Upload local payments missing on Supabase. */
@@ -780,6 +781,7 @@ export const getEntriesAsync = async (): Promise<DailyEntry[]> => {
 };
 
 export const saveEntries = async (entries: DailyEntry[]): Promise<void> => {
+  logEntryWrite("saveEntries", `${entries.length} row(s)`);
   let toSave = dedupeEntriesByCustomerDate(entries);
 
   if (isSupabaseConfigured()) {
@@ -898,9 +900,13 @@ export const getEntriesByCustomerAndMonth = async (
     );
 
     const reconciledLocal = reconcileEntriesWithCatalog(localMonth, remoteMonth);
-    const toUpload = entriesNeedingServerSync(reconciledLocal, remoteByKey);
+    const toUpload = entriesMissingOnServer(reconciledLocal, remoteByKey);
 
     if (toUpload.length > 0) {
+      logEntryWrite(
+        "getEntriesByCustomerAndMonth → supabaseEntryService.saveEntries",
+        `${toUpload.length} new row(s) customer ${customerId}`
+      );
       await supabaseEntryService.saveEntries(toUpload);
       const refreshed = await supabaseEntryService.getEntriesByCustomerAndMonth(
         customerId,
@@ -929,6 +935,10 @@ export const saveCustomerMonthEntries = async (
   month: number,
   monthEntries: DailyEntry[]
 ): Promise<void> => {
+  logEntryWrite(
+    "saveCustomerMonthEntries",
+    `customer ${customerId} ${year}-${month + 1} (${monthEntries.length} row(s))`
+  );
   if (isSupabaseConfigured()) {
     await syncLocalCustomersToSupabase();
   }
@@ -961,6 +971,79 @@ export const saveCustomerMonthEntries = async (
   mergeCustomerMonthIntoCache(customerId, year, month, resolvedMonth);
 };
 
+const normalizeCustomerName = (name: string): string =>
+  name.trim().toLowerCase().replace(/\s+/g, " ");
+
+/** Other customer rows with the same name or phone (duplicate profile). */
+export const findDuplicateCustomerCandidates = (
+  customer: Customer,
+  allCustomers: Customer[]
+): Customer[] => {
+  const nameKey = normalizeCustomerName(customer.name);
+  const phone = customer.phone?.replace(/\D/g, "") || "";
+  return allCustomers.filter((c) => {
+    if (c.id === customer.id || c.deletedAt) return false;
+    if (phone.length >= 8 && c.phone?.replace(/\D/g, "") === phone) return true;
+    return normalizeCustomerName(c.name) === nameKey;
+  });
+};
+
+/** If this customer has no month entries, check duplicate profiles for saved milk. */
+export const findEntriesOnDuplicateProfile = async (
+  customer: Customer,
+  year: number,
+  month: number
+): Promise<{ duplicateCustomer: Customer; entryCount: number } | null> => {
+  const allCustomers = await getCustomersAsync();
+  const duplicates = findDuplicateCustomerCandidates(customer, allCustomers);
+  if (duplicates.length === 0) return null;
+
+  for (const dup of duplicates) {
+    const remote = isSupabaseConfigured()
+      ? await supabaseEntryService.getEntriesByCustomerAndMonth(dup.id, year, month)
+      : [];
+    const local = filterEntriesByCustomerAndMonth(getEntries(), dup.id, year, month);
+    const count = mergeEntryCatalogs(local, remote).length;
+    if (count > 0) {
+      return { duplicateCustomer: dup, entryCount: count };
+    }
+  }
+  return null;
+};
+
+/** Link milk entries from a duplicate/old profile onto the current customer. */
+export const reassignCustomerMilkEntries = async (
+  fromCustomerId: string,
+  toCustomerId: string
+): Promise<number> => {
+  let moved = 0;
+
+  if (isSupabaseConfigured()) {
+    const { error, count } = await supabaseEntryService.reassignEntriesCustomerId(
+      fromCustomerId,
+      toCustomerId
+    );
+    if (error) {
+      throw error instanceof Error ? error : new Error("Failed to link milk entries");
+    }
+    moved = count ?? 0;
+  }
+
+  const all = getEntries();
+  let localMoved = 0;
+  const updated = all.map((e) => {
+    if (e.customerId !== fromCustomerId) return e;
+    localMoved++;
+    return { ...e, customerId: toCustomerId };
+  });
+  if (localMoved > 0) {
+    localStorage.setItem(ENTRIES_KEY, JSON.stringify(updated));
+    moved = Math.max(moved, localMoved);
+  }
+
+  return moved;
+};
+
 /** Load customers and recover any missing ids referenced by entries (fixes new-customer orphan rows). */
 export const getCustomersForEntryLookup = async (
   entryCustomerIds?: string[]
@@ -984,6 +1067,7 @@ export const getCustomersForEntryLookup = async (
 };
 
 export const saveDailyEntries = async (date: string, entries: DailyEntry[]): Promise<void> => {
+  logEntryWrite("saveDailyEntries", `date ${date} (${entries.length} row(s))`);
   const dateNorm = normalizeEntryDateStr(date);
   const existingEntries = await getEntriesByDate(dateNorm);
   let resolvedEntries = dedupeEntriesByCustomerDate(
