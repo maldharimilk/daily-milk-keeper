@@ -52,7 +52,7 @@ import { translateMonthName } from "@/lib/dayUtils";
 import { computeEntryDayAmount, normalizeEntry } from "@/lib/dualMilkUtils";
 import { generateDairyBrandBillPDF } from "@/lib/dairyBillPdfGenerator";
 import { generateOtherExpenseCategoryBillPDF } from "@/lib/otherExpenseBillPdfGenerator";
-import { getUser, getUserAsync, getEntriesByDateRangeAsync, getCustomersAsync, getDairyPurchasesAsync, addDairyPurchase, updateDairyPurchase, deleteDairyPurchase, saveDairyBrandDefaultPrices } from "@/lib/storage";
+import { getUser, getUserAsync, getEntriesByDateRangeAsync, getCustomersForEntryLookup, getDairyPurchasesAsync, addDairyPurchase, updateDairyPurchase, deleteDairyPurchase, saveDairyBrandDefaultPrices, syncAllUserDataToSupabase } from "@/lib/storage";
 import { supabaseIncomeExpenseService } from "@/lib/supabaseService";
 import {
   DAIRY_BRANDS,
@@ -190,12 +190,17 @@ const IncomeExpensePage = () => {
       }
 
       // Load all data in parallel
-      const [entriesData, customersData, dairyData, dailyEntriesData] = await Promise.all([
+      await syncAllUserDataToSupabase().catch(console.error);
+
+      const [entriesData, dairyData, dailyEntriesData] = await Promise.all([
         loadOtherExpenses(),
-        getCustomersAsync(),
         getDairyPurchasesAsync(),
         getEntriesByDateRangeAsync(periodStartStr, periodEndStr),
       ]);
+
+      const customersData = await getCustomersForEntryLookup(
+        dailyEntriesData.map((e) => e.customerId)
+      );
       
       // CRITICAL: Filter all data by current user to prevent cross-user data leakage
       // This is an extra safety layer in addition to RLS

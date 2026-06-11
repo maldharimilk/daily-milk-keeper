@@ -345,6 +345,30 @@ export const supabaseCustomerService = {
     }
   },
 
+  async getCustomersByIds(ids: string[]): Promise<Customer[]> {
+    if (!isSupabaseConfigured() || ids.length === 0) return [];
+    const userId = getCurrentUserId();
+    if (!userId) return [];
+
+    try {
+      const { data, error } = await supabase
+        .from('customers')
+        .select('*')
+        .eq('user_id', userId)
+        .in('id', ids)
+        .is('deleted_at', null);
+
+      if (error || !data) {
+        console.error('getCustomersByIds error:', error);
+        return [];
+      }
+      return data.map((c) => mapCustomerRow(c));
+    } catch (error) {
+      console.error('Error fetching customers by ids:', error);
+      return [];
+    }
+  },
+
   async getDeletedCustomers(): Promise<Customer[]> {
     if (!isSupabaseConfigured()) return [];
     const userId = getCurrentUserId();

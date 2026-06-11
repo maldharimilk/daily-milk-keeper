@@ -239,9 +239,10 @@ const doSyncLocalCustomersToSupabase = async (): Promise<Customer[]> => {
 
   const missingOnServer = localCustomers.filter((c) => !supabaseIds.has(c.id));
   if (missingOnServer.length === 0) {
-    if (supabaseCustomers.length > 0) {
-      localStorage.setItem(CUSTOMERS_KEY, JSON.stringify(supabaseCustomers));
-      return supabaseCustomers;
+    const merged = mergeCustomerCatalogs(localCustomers, supabaseCustomers);
+    if (merged.length > 0) {
+      localStorage.setItem(CUSTOMERS_KEY, JSON.stringify(merged));
+      return merged;
     }
     return localCustomers;
   }
@@ -261,11 +262,12 @@ const doSyncLocalCustomersToSupabase = async (): Promise<Customer[]> => {
   try {
     supabaseCustomers = await supabaseCustomerService.getCustomers();
   } catch {
-    return localCustomers;
+    return mergeCustomerCatalogs(localCustomers, []);
   }
-  if (supabaseCustomers.length > 0) {
-    localStorage.setItem(CUSTOMERS_KEY, JSON.stringify(supabaseCustomers));
-    return supabaseCustomers;
+  const merged = mergeCustomerCatalogs(localCustomers, supabaseCustomers);
+  if (merged.length > 0) {
+    localStorage.setItem(CUSTOMERS_KEY, JSON.stringify(merged));
+    return merged;
   }
   return localCustomers;
 };
@@ -289,6 +291,18 @@ export const normalizeEntryDateStr = (date: string): string =>
 
 const parseEntryDate = (date: string): Date =>
   new Date(normalizeEntryDateStr(date) + "T12:00:00");
+
+/** Merge local + server customers (server wins on same id; keeps local-only until synced). */
+export const mergeCustomerCatalogs = (local: Customer[], remote: Customer[]): Customer[] => {
+  const map = new Map<string, Customer>();
+  for (const c of local) {
+    if (!c.deletedAt) map.set(c.id, c);
+  }
+  for (const c of remote) {
+    if (!c.deletedAt) map.set(c.id, c);
+  }
+  return Array.from(map.values());
+};
 
 /** One row per customer per day (last wins if duplicates in cache). */
 export const dedupeEntriesByCustomerDate = (entries: DailyEntry[]): DailyEntry[] => {
@@ -491,7 +505,8 @@ export const getCustomersAsync = async (): Promise<Customer[]> => {
   if (isSupabaseConfigured()) {
     try {
       const remote = await syncLocalCustomersToSupabase();
-      return remote.length > 0 ? remote : localCustomers;
+      const merged = mergeCustomerCatalogs(localCustomers, remote);
+      return merged.length > 0 ? merged : localCustomers;
     } catch (error) {
       console.error(`getCustomersAsync: Supabase error for ${currentUserId}:`, error);
       if (localCustomers.length > 0) {
@@ -613,10 +628,21 @@ export const addCustomer = async (customer: Customer, position?: number): Promis
       console.warn('⚠️ addCustomer: Supabase not configured, saving to localStorage only');
     }
     
-    // Then update local cache
-    const customers = getCustomers();
-    customers.push(customer);
-    localStorage.setItem(CUSTOMERS_KEY, JSON.stringify(customers));
+    // Merge into local cache (never drop a just-added customer if server list lags)
+    if (isSupabaseConfigured()) {
+      await syncLocalCustomersToSupabase();
+      const customers = getCustomers();
+      if (!customers.some((c) => c.id === customer.id)) {
+        localStorage.setItem(
+          CUSTOMERS_KEY,
+          JSON.stringify(mergeCustomerCatalogs(customers, [customer]))
+        );
+      }
+    } else {
+      const customers = getCustomers();
+      customers.push(customer);
+      localStorage.setItem(CUSTOMERS_KEY, JSON.stringify(customers));
+    }
   }
 };
 
@@ -935,12 +961,39 @@ export const saveCustomerMonthEntries = async (
   mergeCustomerMonthIntoCache(customerId, year, month, resolvedMonth);
 };
 
+/** Load customers and recover any missing ids referenced by entries (fixes new-customer orphan rows). */
+export const getCustomersForEntryLookup = async (
+  entryCustomerIds?: string[]
+): Promise<Customer[]> => {
+  const customers = await getCustomersAsync();
+  if (!entryCustomerIds?.length) return customers;
+
+  const byId = new Map(customers.map((c) => [c.id, c]));
+  const missing = [...new Set(entryCustomerIds.filter((id) => id && !byId.has(id)))];
+  if (missing.length === 0) return customers;
+
+  if (isSupabaseConfigured()) {
+    const extra = await supabaseCustomerService.getCustomersByIds(missing);
+    if (extra.length > 0) {
+      const merged = mergeCustomerCatalogs(customers, extra);
+      localStorage.setItem(CUSTOMERS_KEY, JSON.stringify(merged));
+      return merged;
+    }
+  }
+  return customers;
+};
+
 export const saveDailyEntries = async (date: string, entries: DailyEntry[]): Promise<void> => {
   const dateNorm = normalizeEntryDateStr(date);
   const existingEntries = await getEntriesByDate(dateNorm);
   let resolvedEntries = dedupeEntriesByCustomerDate(
     entries.map((e) => ({ ...e, date: normalizeEntryDateStr(e.date) }))
   );
+
+  // Keep entries for customers not in this save batch (avoids wiping new/partial saves)
+  const savedCustomerIds = new Set(resolvedEntries.map((e) => e.customerId));
+  const preserved = existingEntries.filter((e) => !savedCustomerIds.has(e.customerId));
+  resolvedEntries = dedupeEntriesByCustomerDate([...preserved, ...resolvedEntries]);
 
   if (isSupabaseConfigured()) {
     try {

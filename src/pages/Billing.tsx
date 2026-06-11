@@ -16,7 +16,14 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Customer, DailyEntry } from "@/types/milk";
-import { getCustomersAsync, getEntriesByDate, getEntriesByDateRangeAsync, getPendingPayments, PendingPayment } from "@/lib/storage";
+import {
+  getCustomersForEntryLookup,
+  getEntriesByDate,
+  getEntriesByDateRangeAsync,
+  getPendingPayments,
+  PendingPayment,
+  syncAllUserDataToSupabase,
+} from "@/lib/storage";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { formatNumber, formatDecimal } from "@/lib/numberUtils";
 import { monthDateRange, translateMonthName } from "@/lib/dayUtils";
@@ -42,17 +49,20 @@ const Billing = () => {
   const { t, language } = useLanguage();
 
   useEffect(() => {
-    loadBillingData();
-    loadMonthlyData();
-    loadYearlyData();
-    loadPendingPayments();
+    syncAllUserDataToSupabase()
+      .catch(console.error)
+      .finally(() => {
+        loadBillingData();
+        loadMonthlyData();
+        loadYearlyData();
+        loadPendingPayments();
+      });
   }, [selectedDate]);
 
   const loadBillingData = async () => {
-    const allCustomers = await getCustomersAsync();
-    setCustomers(allCustomers);
-
     const entries = await getEntriesByDate(selectedDate);
+    const allCustomers = await getCustomersForEntryLookup(entries.map((e) => e.customerId));
+    setCustomers(allCustomers);
 
     // Only include customers who have actual entries for this date
     const rows: BillingRow[] = entries.map((entry) => {
@@ -85,8 +95,7 @@ const Billing = () => {
 
     const monthEntries = await getEntriesByDateRangeAsync(start, end);
 
-    // Calculate monthly totals (customers already loaded)
-    const allCustomers = customers.length > 0 ? customers : await getCustomersAsync();
+    const allCustomers = await getCustomersForEntryLookup(monthEntries.map((e) => e.customerId));
     let totalLiters = 0;
     let totalAmount = 0;
 
@@ -107,8 +116,7 @@ const Billing = () => {
 
     const yearEntries = await getEntriesByDateRangeAsync(`${year}-01-01`, `${year}-12-31`);
 
-    // Calculate yearly totals (customers already loaded)
-    const allCustomers = customers.length > 0 ? customers : await getCustomersAsync();
+    const allCustomers = await getCustomersForEntryLookup(yearEntries.map((e) => e.customerId));
     let totalLiters = 0;
     let totalAmount = 0;
 

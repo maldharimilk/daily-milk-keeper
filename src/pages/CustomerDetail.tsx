@@ -28,7 +28,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { Customer, DailyEntry, Payment, BillItem } from "@/types/milk";
-import { getCustomersAsync, getEntriesByCustomer, getEntriesByCustomerAndMonth, getPaymentsByCustomer, getBillItemsByCustomer, getBillItemsByCustomerAndMonth, deleteBillItem, deletePayment, updateCustomer } from "@/lib/storage";
+import { getCustomersAsync, getEntriesByCustomer, getEntriesByCustomerAndMonth, getPaymentsByCustomer, getBillItemsByCustomer, getBillItemsByCustomerAndMonth, deleteBillItem, deletePayment, updateCustomer, syncAllUserDataToSupabase } from "@/lib/storage";
 import { isSupabaseConfigured, supabaseCustomerService } from "@/lib/supabaseService";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { formatNumber, formatDecimal } from "@/lib/numberUtils";
@@ -89,7 +89,8 @@ const CustomerDetail = () => {
 
   const loadData = async () => {
     if (id) {
-      // SUPABASE FIRST: Load all data from Supabase
+      await syncAllUserDataToSupabase().catch(console.error);
+
       const monthEntries = await getEntriesByCustomerAndMonth(
         id,
         currentDate.getFullYear(),
