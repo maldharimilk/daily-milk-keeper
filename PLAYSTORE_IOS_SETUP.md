@@ -10,7 +10,19 @@ Maldhari uses different payment methods per channel (required by Google and Appl
 
 Do not show direct UPI for app subscription inside Play Store or App Store builds.
 
-## Web (already live)
+## Subscription model (Google + Web)
+
+One row on `users` — app only checks `subscription_expiry` and `subscription_status`.
+
+| Rule | Behavior |
+|------|----------|
+| Payment events | `subscription_payments` ledger (UPI, Google Play, Apple) |
+| Latest payment wins | Update `users` only when `new_expiry > current_expiry` |
+| Mixed Google + Web | No conflict — longer expiry stays active |
+| Play app | Must NOT show UPI subscription UI (already handled by `subscriptionPlatform.ts`) |
+
+Run `ADD_SUBSCRIPTION_SOURCE.sql` in Supabase once (adds `subscription_source` + `period_end` on payments).
+
 
 - Subscription page shows UPI when `VITE_APP_DISTRIBUTION=web` (default).
 - Env: `VITE_UPI_ID=yourmerchant@upi`

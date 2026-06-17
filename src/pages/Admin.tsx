@@ -29,6 +29,12 @@ import { useToast } from "@/hooks/use-toast";
 import { formatNumber } from "@/lib/numberUtils";
 import { useAuth, ADMIN_MOBILES } from "@/contexts/AuthContext";
 import { supabaseSubscriptionPaymentService, supabaseUserService } from "@/lib/supabaseService";
+import {
+  buildSubscriptionUpdate,
+  computeSubscriptionPeriod,
+  type SubscriptionPlan,
+  type SubscriptionSource,
+} from "@/lib/subscriptionActivation";
 
 const Admin = () => {
   const { user, isAdmin } = useAuth();
@@ -346,12 +352,18 @@ const Admin = () => {
     
     try {
       // Update payment status to verified
+      const plan = payment.plan as SubscriptionPlan;
+      const period = computeSubscriptionPeriod(plan);
+      const paymentChannel = (payment.payment_channel as SubscriptionSource | null) ?? "upi";
+
       const { error: paymentError } = await supabase
         .from('subscription_payments')
         .update({
           payment_status: 'verified',
           verified_at: new Date().toISOString(),
           verified_by: user?.mobile || 'admin',
+          period_start: period.start,
+          period_end: period.expiry,
         })
         .eq('id', payment.id);
 
@@ -366,67 +378,85 @@ const Admin = () => {
         throw paymentError;
       }
 
-      // Calculate subscription expiry based on plan and payment creation date
-      // Subscription starts from when payment was approved (now), not when payment was created
-      const startDate = new Date(); // Start from approval date
-      const expiryDate = new Date(startDate);
-      if (payment.plan === "monthly") {
-        expiryDate.setMonth(expiryDate.getMonth() + 1);
-      } else if (payment.plan === "yearly") {
-        expiryDate.setFullYear(expiryDate.getFullYear() + 1);
-      }
-
-      const subscriptionPatch = {
-        subscription_status: 'active' as const,
-        subscription_plan: payment.plan,
-        subscription_expiry: expiryDate.toISOString(),
-        subscription_start_date: startDate.toISOString(),
-        updated_at: new Date().toISOString(),
-      };
-
       const normalizeMobile = (raw: string) => {
         const digits = String(raw || "").replace(/\D/g, "");
         return digits.length >= 10 ? digits.slice(-10) : digits;
       };
 
-      // Update user subscription in users table (payment verified ≠ access until this succeeds)
-      let userUpdated = false;
+      const mobile = payment.user_id ? normalizeMobile(payment.user_id) : "";
 
+      let currentSubscription: Record<string, string | null | undefined> = {};
       if (payment.user_email) {
-        const { data: emailUpdateData, error: emailError } = await supabase
-          .from('users')
-          .update(subscriptionPatch)
-          .eq('email', payment.user_email)
-          .select();
-
-        if (!emailError && emailUpdateData && emailUpdateData.length > 0) {
-          userUpdated = true;
-          console.log('✅ User subscription updated by email:', payment.user_email);
-        } else if (emailError) {
-          console.error('❌ Error updating user by email:', emailError);
-        } else {
-          console.warn('⚠️ No user found with email:', payment.user_email);
-        }
+        const { data } = await supabase
+          .from("users")
+          .select(
+            "subscription_status, subscription_expiry, subscription_plan, subscription_start_date, subscription_source"
+          )
+          .eq("email", payment.user_email)
+          .maybeSingle();
+        if (data) currentSubscription = data;
+      }
+      if (!currentSubscription.subscription_expiry && mobile) {
+        const { data } = await supabase
+          .from("users")
+          .select(
+            "subscription_status, subscription_expiry, subscription_plan, subscription_start_date, subscription_source"
+          )
+          .eq("mobile", mobile)
+          .maybeSingle();
+        if (data) currentSubscription = data;
       }
 
-      // Always try mobile if email did not match (fixes PIN users with wrong/empty email on payment)
-      if (!userUpdated && payment.user_id) {
-        const mobile = normalizeMobile(payment.user_id);
-        const { data: mobileUpdateData, error: mobileError } = await supabase
-          .from('users')
-          .update(subscriptionPatch)
-          .eq('mobile', mobile)
-          .select();
+      const { applied, patch } = buildSubscriptionUpdate(
+        currentSubscription,
+        plan,
+        paymentChannel,
+        period
+      );
 
-        if (!mobileError && mobileUpdateData && mobileUpdateData.length > 0) {
-          userUpdated = true;
-          console.log('✅ User subscription updated by mobile:', mobile);
-        } else if (mobileError) {
-          console.error('❌ Error updating user by mobile:', mobileError);
-          throw new Error(`Failed to update user subscription status: ${mobileError.message}`);
-        } else {
-          console.warn('⚠️ No user found with mobile:', mobile, '(raw user_id:', payment.user_id, ')');
+      let userUpdated = false;
+
+      if (applied && Object.keys(patch).length > 0) {
+        if (payment.user_email) {
+          const { data: emailUpdateData, error: emailError } = await supabase
+            .from('users')
+            .update(patch)
+            .eq('email', payment.user_email)
+            .select();
+
+          if (!emailError && emailUpdateData && emailUpdateData.length > 0) {
+            userUpdated = true;
+            console.log('✅ User subscription updated by email:', payment.user_email);
+          } else if (emailError) {
+            console.error('❌ Error updating user by email:', emailError);
+          } else {
+            console.warn('⚠️ No user found with email:', payment.user_email);
+          }
         }
+
+        if (!userUpdated && mobile) {
+          const { data: mobileUpdateData, error: mobileError } = await supabase
+            .from('users')
+            .update(patch)
+            .eq('mobile', mobile)
+            .select();
+
+          if (!mobileError && mobileUpdateData && mobileUpdateData.length > 0) {
+            userUpdated = true;
+            console.log('✅ User subscription updated by mobile:', mobile);
+          } else if (mobileError) {
+            console.error('❌ Error updating user by mobile:', mobileError);
+            throw new Error(`Failed to update user subscription status: ${mobileError.message}`);
+          } else {
+            console.warn('⚠️ No user found with mobile:', mobile);
+          }
+        }
+      } else {
+        userUpdated = true;
+        console.log(
+          'ℹ️ Payment verified; user already has equal or longer subscription:',
+          currentSubscription.subscription_expiry
+        );
       }
 
       if (!userUpdated) {
@@ -436,9 +466,16 @@ const Admin = () => {
           variant: "destructive",
         });
       } else {
+        const expiryLabel = applied
+          ? format(new Date(period.expiry), "dd MMM yyyy")
+          : currentSubscription.subscription_expiry
+            ? format(new Date(currentSubscription.subscription_expiry), "dd MMM yyyy")
+            : format(new Date(period.expiry), "dd MMM yyyy");
         toast({
           title: "Payment Approved",
-          description: `Subscription active until ${format(expiryDate, "dd MMM yyyy")}. Tell user: Log out → Log in again (or tap Refresh on subscription page).`,
+          description: applied
+            ? `Subscription active until ${expiryLabel}. Tell user: Log out → Log in again (or tap Refresh on subscription page).`
+            : `Payment recorded. User already active until ${expiryLabel}.`,
         });
       }
 

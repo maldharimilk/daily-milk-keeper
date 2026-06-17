@@ -1,5 +1,11 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { createClient } from "@supabase/supabase-js";
+import {
+  buildSubscriptionUpdate,
+  computeSubscriptionPeriod,
+  planAmountInr,
+  type SubscriptionUserState,
+} from "../src/lib/subscriptionActivation";
 
 type StoreChannel = "google_play" | "apple";
 type Plan = "monthly" | "yearly";
@@ -7,19 +13,55 @@ type Plan = "monthly" | "yearly";
 const supabaseUrl = process.env.SUPABASE_URL;
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
-function addPlanExpiry(plan: Plan): { start: string; expiry: string } {
-  const start = new Date();
-  const expiry = new Date(start);
-  if (plan === "monthly") {
-    expiry.setMonth(expiry.getMonth() + 1);
-  } else {
-    expiry.setFullYear(expiry.getFullYear() + 1);
+async function loadUserSubscription(
+  supabase: ReturnType<typeof createClient>,
+  cleanedMobile: string,
+  email?: string
+): Promise<SubscriptionUserState | null> {
+  if (email) {
+    const { data } = await supabase
+      .from("users")
+      .select(
+        "subscription_status, subscription_expiry, subscription_plan, subscription_start_date, subscription_source"
+      )
+      .eq("email", email)
+      .maybeSingle();
+    if (data) return data as SubscriptionUserState;
   }
-  return { start: start.toISOString(), expiry: expiry.toISOString() };
+
+  const { data } = await supabase
+    .from("users")
+    .select(
+      "subscription_status, subscription_expiry, subscription_plan, subscription_start_date, subscription_source"
+    )
+    .eq("mobile", cleanedMobile)
+    .maybeSingle();
+
+  return (data as SubscriptionUserState) ?? null;
 }
 
-function planAmount(plan: Plan): number {
-  return plan === "monthly" ? 299 : 2999;
+async function patchUserSubscription(
+  supabase: ReturnType<typeof createClient>,
+  cleanedMobile: string,
+  email: string | undefined,
+  patch: Record<string, string>
+): Promise<boolean> {
+  if (email) {
+    const { error, data } = await supabase
+      .from("users")
+      .update(patch)
+      .eq("email", email)
+      .select("mobile");
+    if (!error && data && data.length > 0) return true;
+  }
+
+  const { error, data } = await supabase
+    .from("users")
+    .update(patch)
+    .eq("mobile", cleanedMobile)
+    .select("mobile");
+
+  return !error && !!data && data.length > 0;
 }
 
 async function verifyGooglePlayPurchase(
@@ -154,10 +196,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     if (existing) {
       if (existing.user_id === cleanedMobile) {
+        const current = await loadUserSubscription(supabase, cleanedMobile, email);
         return res.status(200).json({
           success: true,
-          active: existing.payment_status === "verified",
+          active: current?.subscription_status === "active",
           message: "Purchase already recorded",
+          expiry: current?.subscription_expiry ?? null,
         });
       }
       return res.status(409).json({ error: "Transaction already used" });
@@ -185,8 +229,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       });
     }
 
-    const amount = planAmount(plan);
-    const { start, expiry } = addPlanExpiry(plan);
+    const amount = planAmountInr(plan);
+    const period = computeSubscriptionPeriod(plan);
     const now = new Date().toISOString();
 
     const paymentRow: Record<string, unknown> = {
@@ -200,6 +244,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       verified_at: now,
       verified_by: channel,
       payment_date: now,
+      period_start: period.start,
+      period_end: period.expiry,
     };
 
     // Optional column — ignored if migration not run yet
@@ -215,35 +261,35 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(500).json({ error: "Failed to save payment" });
     }
 
-    const userUpdate = {
-      subscription_status: "active",
-      subscription_plan: plan,
-      subscription_expiry: expiry,
-      subscription_start_date: start,
-      updated_at: now,
-    };
+    const current = (await loadUserSubscription(supabase, cleanedMobile, email)) ?? {};
+    const source = channel === "google_play" ? "google_play" : "apple";
+    const { applied, patch } = buildSubscriptionUpdate(current, plan, source, period);
 
-    let userUpdated = false;
-    if (email) {
-      const { error } = await supabase.from("users").update(userUpdate).eq("email", email);
-      userUpdated = !error;
-    }
-    if (!userUpdated) {
-      const { error } = await supabase
-        .from("users")
-        .update(userUpdate)
-        .eq("mobile", cleanedMobile);
-      if (error) {
-        console.error("users subscription update:", error);
+    if (applied) {
+      const userUpdated = await patchUserSubscription(
+        supabase,
+        cleanedMobile,
+        email,
+        patch
+      );
+      if (!userUpdated) {
+        console.error("users subscription update failed");
         return res.status(500).json({ error: "Payment saved but subscription update failed" });
       }
     }
 
+    const effectiveExpiry = applied
+      ? period.expiry
+      : current.subscription_expiry ?? period.expiry;
+
     return res.status(200).json({
       success: true,
       active: true,
-      message: "Subscription activated",
-      expiry,
+      extended: applied,
+      message: applied
+        ? "Subscription activated"
+        : "Payment recorded; existing subscription already valid longer",
+      expiry: effectiveExpiry,
     });
   } catch (err) {
     console.error("verify-store-subscription:", err);
