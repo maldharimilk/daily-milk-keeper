@@ -58,7 +58,7 @@ const Contact = () => (
             </CardTitle>
           </CardHeader>
           <CardContent className="text-muted-foreground space-y-1">
-            <p className="font-medium text-foreground">Jograna Ghanshyambhai Samtabhai</p>
+            <p className="font-medium text-foreground">Maldhari</p>
             <p>Gujarat, India</p>
             <p>
               Website:{" "}

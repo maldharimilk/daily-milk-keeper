@@ -62,9 +62,8 @@ const MarketingFooter = () => (
           </div>
         </div>
 
-        <div className="border-t border-border pt-6 text-center text-sm text-muted-foreground space-y-1">
+        <div className="border-t border-border pt-6 text-center text-sm text-muted-foreground">
           <p>© {new Date().getFullYear()} Maldhari. All rights reserved.</p>
-          <p>Operated by Jograna Ghanshyambhai Samtabhai · Gujarat, India</p>
         </div>
       </div>
     </div>
