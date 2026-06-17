@@ -272,6 +272,24 @@ const doSyncLocalCustomersToSupabase = async (): Promise<Customer[]> => {
   return localCustomers;
 };
 
+/** Pull customers from server and merge into cache (read path — no upload). */
+export const refreshCustomersFromServer = async (): Promise<Customer[]> => {
+  const localCustomers = getCustomers();
+  if (!isSupabaseConfigured()) return localCustomers;
+
+  try {
+    const remote = await supabaseCustomerService.getCustomers();
+    const merged = mergeCustomerCatalogs(localCustomers, remote);
+    if (merged.length > 0) {
+      localStorage.setItem(CUSTOMERS_KEY, JSON.stringify(merged));
+      return merged;
+    }
+    return localCustomers;
+  } catch (error) {
+    console.error("refreshCustomersFromServer:", error);
+    return localCustomers;
+  }
+};
 /** Sync customers with server; dedupes concurrent calls and never returns empty if cache has data. */
 export const syncLocalCustomersToSupabase = async (): Promise<Customer[]> => {
   if (customersSyncInFlight) {
@@ -281,6 +299,17 @@ export const syncLocalCustomersToSupabase = async (): Promise<Customer[]> => {
     customersSyncInFlight = null;
   });
   return customersSyncInFlight;
+};
+
+let syncAllInFlight: Promise<void> | null = null;
+let lastSyncAllAt = 0;
+const SYNC_ALL_MIN_INTERVAL_MS = 3 * 60 * 1000;
+
+/** Notify UI that background cache was refreshed (optional listen in pages). */
+export const notifyDataCacheUpdated = () => {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("maldhari-cache-updated"));
+  }
 };
 
 const entryDayKey = (customerId: string, date: string) =>
@@ -335,7 +364,7 @@ export const reconcileEntriesWithCatalog = (
 };
 
 /** Compare milk liters (ignores id / createdAt). */
-const entryValuesEqual = (a: DailyEntry, b: DailyEntry): boolean => {
+export const dailyEntryValuesEqual = (a: DailyEntry, b: DailyEntry): boolean => {
   const n = (v: number | undefined | null) => Number(v ?? 0);
   return (
     n(a.morningLtr) === n(b.morningLtr) &&
@@ -481,35 +510,65 @@ export const syncLocalBillItemsToSupabase = async (): Promise<BillItem[]> => {
 };
 
 /** Sync all user data to Supabase (call on login and before critical saves). */
-export const syncAllUserDataToSupabase = async (): Promise<void> => {
+export const syncAllUserDataToSupabase = async (force = false): Promise<void> => {
   if (!isSupabaseConfigured()) return;
   const currentUser = getUser();
   if (!currentUser?.mobile) return;
 
-  await saveUser(currentUser);
-  await syncLocalCustomersToSupabase();
-  await syncLocalEntriesToSupabase();
-  await syncLocalPaymentsToSupabase();
-  await syncLocalBillItemsToSupabase();
-  await getDairyPurchasesAsync();
+  const now = Date.now();
+  if (!force && now - lastSyncAllAt < SYNC_ALL_MIN_INTERVAL_MS) {
+    if (syncAllInFlight) return syncAllInFlight;
+    return;
+  }
+  if (syncAllInFlight) return syncAllInFlight;
+
+  syncAllInFlight = (async () => {
+    try {
+      await saveUser(currentUser);
+      await syncLocalCustomersToSupabase();
+      await syncLocalEntriesToSupabase();
+      await syncLocalPaymentsToSupabase();
+      await syncLocalBillItemsToSupabase();
+      await getDairyPurchasesAsync();
+      lastSyncAllAt = Date.now();
+      notifyDataCacheUpdated();
+    } finally {
+      syncAllInFlight = null;
+    }
+  })();
+
+  return syncAllInFlight;
 };
 
-export const getCustomersAsync = async (): Promise<Customer[]> => {
+export const getCustomersAsync = async (options?: {
+  /** Wait for Supabase before returning (use after add/save customer). */
+  waitForServer?: boolean;
+}): Promise<Customer[]> => {
   const currentUser = getUser();
   if (!currentUser) {
     console.warn("getCustomersAsync: No user logged in");
     return [];
   }
-  const currentUserId = currentUser.mobile;
   const localCustomers = getCustomers();
 
   if (isSupabaseConfigured()) {
     try {
-      const remote = await syncLocalCustomersToSupabase();
-      const merged = mergeCustomerCatalogs(localCustomers, remote);
-      return merged.length > 0 ? merged : localCustomers;
+      if (options?.waitForServer || localCustomers.length === 0) {
+        const merged = await refreshCustomersFromServer();
+        syncLocalCustomersToSupabase().catch(console.error);
+        return merged.length > 0 ? merged : localCustomers;
+      }
+
+      // Fast path: return cache now; refresh quietly for other devices / new customers
+      refreshCustomersFromServer()
+        .then(() => notifyDataCacheUpdated())
+        .catch((error) =>
+          console.error(`getCustomersAsync background refresh for ${currentUser.mobile}:`, error)
+        );
+      syncLocalCustomersToSupabase().catch(console.error);
+      return localCustomers;
     } catch (error) {
-      console.error(`getCustomersAsync: Supabase error for ${currentUserId}:`, error);
+      console.error(`getCustomersAsync: Supabase error for ${currentUser.mobile}:`, error);
       if (localCustomers.length > 0) {
         return localCustomers;
       }
@@ -585,17 +644,18 @@ export const addCustomer = async (customer: Customer, position?: number): Promis
   }
   
   if (position !== undefined && position > 0) {
-    const allCustomers = await getCustomersAsync();
+    const allCustomers = getCustomers();
     const updatedCustomers = moveCustomerToOrder(
       [...allCustomers, customer],
       customer.id,
       position
     );
     await saveCustomers(updatedCustomers);
+    notifyDataCacheUpdated();
     return;
   } else {
     // No position specified - add at end (highest order + 1, or no order)
-    const allCustomers = await getCustomersAsync();
+    const allCustomers = getCustomers();
     const maxOrder = allCustomers.reduce((max, c) => Math.max(max, c.order || 0), 0);
     customer.order = maxOrder > 0 ? maxOrder + 1 : undefined;
     
@@ -644,6 +704,7 @@ export const addCustomer = async (customer: Customer, position?: number): Promis
       customers.push(customer);
       localStorage.setItem(CUSTOMERS_KEY, JSON.stringify(customers));
     }
+    notifyDataCacheUpdated();
   }
 };
 
@@ -808,10 +869,33 @@ export const saveEntries = async (entries: DailyEntry[]): Promise<void> => {
   );
 };
 
-export const getEntriesByDate = async (date: string): Promise<DailyEntry[]> => {
-  const entries = await getEntriesAsync();
+const mergeDayIntoEntryCache = (date: string, dayEntries: DailyEntry[]): void => {
   const dateNorm = normalizeEntryDateStr(date);
-  return entries.filter((e) => normalizeEntryDateStr(e.date) === dateNorm);
+  const all = getEntries();
+  const kept = all.filter((e) => normalizeEntryDateStr(e.date) !== dateNorm);
+  const merged = dedupeEntriesByCustomerDate([...kept, ...dayEntries]);
+  localStorage.setItem(ENTRIES_KEY, JSON.stringify(merged));
+};
+
+export const getEntriesByDate = async (date: string): Promise<DailyEntry[]> => {
+  const dateNorm = normalizeEntryDateStr(date);
+  const localForDate = getEntries().filter(
+    (e) => normalizeEntryDateStr(e.date) === dateNorm
+  );
+
+  if (!isSupabaseConfigured()) {
+    return localForDate;
+  }
+
+  try {
+    const remoteForDate = await supabaseEntryService.getEntriesForDate(dateNorm);
+    const merged = mergeEntryCatalogs(localForDate, remoteForDate);
+    mergeDayIntoEntryCache(dateNorm, merged);
+    return merged;
+  } catch (error) {
+    console.error("getEntriesByDate error:", error);
+    return localForDate;
+  }
 };
 
 export const getEntriesByCustomer = async (customerId: string): Promise<DailyEntry[]> => {
@@ -888,7 +972,7 @@ export const getEntriesByCustomerAndMonth = async (
   }
 
   try {
-    await syncLocalCustomersToSupabase();
+    await refreshCustomersFromServer();
 
     const remoteMonth = await supabaseEntryService.getEntriesByCustomerAndMonth(
       customerId,
@@ -1088,14 +1172,19 @@ export const saveDailyEntries = async (date: string, entries: DailyEntry[]): Pro
 
       await syncLocalCustomersToSupabase();
 
-      const remoteEntries = await supabaseEntryService.getEntries();
+      const remoteForDate = await supabaseEntryService.getEntriesForDate(dateNorm);
       const catalogForDate = dedupeEntriesByCustomerDate([
-        ...remoteEntries.filter((e) => normalizeEntryDateStr(e.date) === dateNorm),
+        ...remoteForDate,
         ...existingEntries,
       ]);
       resolvedEntries = reconcileEntriesWithCatalog(resolvedEntries, catalogForDate);
 
-      const entriesToUpsert = resolvedEntries.map((entry) => {
+      const changedBatch = dedupeEntriesByCustomerDate(
+        entries.map((e) => ({ ...e, date: dateNorm }))
+      );
+      const reconciledChanged = reconcileEntriesWithCatalog(changedBatch, catalogForDate);
+
+      const entriesToUpsert = reconciledChanged.map((entry) => {
         const existing = catalogForDate.find((e) => e.customerId === entry.customerId);
         return {
           id: existing?.id || entry.id || crypto.randomUUID(),
@@ -1113,7 +1202,11 @@ export const saveDailyEntries = async (date: string, entries: DailyEntry[]): Pro
         };
       });
 
-      const { error } = await supabaseEntryService.saveEntriesForDate(dateNorm, entriesToUpsert, userId);
+      const { error } = await supabaseEntryService.saveEntriesForDate(
+        dateNorm,
+        entriesToUpsert,
+        userId
+      );
       if (error) {
         const err = error as { message?: string; code?: string; details?: string };
         const msg = err.message || err.details || "Failed to save entries to server";
@@ -1121,6 +1214,17 @@ export const saveDailyEntries = async (date: string, entries: DailyEntry[]): Pro
         wrapped.code = err.code;
         throw wrapped;
       }
+
+      const serverDay = await supabaseEntryService.getEntriesForDate(dateNorm);
+      resolvedEntries = dedupeEntriesByCustomerDate([
+        ...preserved,
+        ...reconciledChanged.map((entry) => {
+          const fromServer = serverDay.find((e) => e.customerId === entry.customerId);
+          return fromServer ? { ...entry, ...fromServer } : entry;
+        }),
+      ]);
+      mergeDayIntoEntryCache(dateNorm, resolvedEntries);
+      notifyDataCacheUpdated();
     } catch (error) {
       console.error("Error saving entries to Supabase:", error);
       const allEntries = getEntries();

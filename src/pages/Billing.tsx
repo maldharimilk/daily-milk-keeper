@@ -47,13 +47,22 @@ const Billing = () => {
   const [showPendingPayments, setShowPendingPayments] = useState(false);
   const { t, language } = useLanguage();
 
-  // Read-only load — do not sync/upload entries on open (prevents cache overwriting server).
+  // Day + month totals for selected date
   useEffect(() => {
     loadBillingData();
     loadMonthlyData();
-    loadYearlyData();
-    loadPendingPayments();
   }, [selectedDate]);
+
+  // Year total only when year changes (avoids reloading full year on every day tap)
+  useEffect(() => {
+    loadYearlyData();
+  }, [selectedDate.slice(0, 4)]);
+
+  // Pending balances are heavy — load after main billing UI, not on every date change
+  useEffect(() => {
+    const timer = window.setTimeout(() => loadPendingPayments(), 2000);
+    return () => clearTimeout(timer);
+  }, []);
 
   const loadBillingData = async () => {
     const entries = await getEntriesByDate(selectedDate);
@@ -170,7 +179,11 @@ const Billing = () => {
           <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
             <Button
               variant={showPendingPayments ? "default" : "outline"}
-              onClick={() => setShowPendingPayments(!showPendingPayments)}
+              onClick={() => {
+                const next = !showPendingPayments;
+                setShowPendingPayments(next);
+                if (next) loadPendingPayments();
+              }}
               className="flex items-center gap-2 h-10 text-xs sm:text-sm whitespace-nowrap"
             >
               <AlertCircle className="h-4 w-4 flex-shrink-0" />

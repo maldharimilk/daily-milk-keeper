@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Customer } from "@/types/milk";
-import { getCustomersAsync, getDeletedCustomersAsync, deleteCustomer, restoreCustomer } from "@/lib/storage";
+import { getCustomers, getCustomersAsync, getDeletedCustomersAsync, deleteCustomer, restoreCustomer } from "@/lib/storage";
 import { compareCustomersByOrder } from "@/lib/customerOrderUtils";
 import { isDualMilkCustomer } from "@/lib/dualMilkUtils";
 import { useToast } from "@/hooks/use-toast";
@@ -40,10 +40,15 @@ const Customers = () => {
   }, [showDeleted]);
 
   const loadCustomers = async () => {
-    // Load active or deleted customers based on toggle
-    let customers = showDeleted 
-      ? await getDeletedCustomersAsync()
-      : await getCustomersAsync();
+    const cached = getCustomers();
+    if (!showDeleted && cached.length > 0) {
+      setCustomers([...cached].sort(compareCustomersByOrder));
+    }
+
+    try {
+      let customers = showDeleted
+        ? await getDeletedCustomersAsync()
+        : await getCustomersAsync({ waitForServer: true });
     
     // CRITICAL: Verify all customers belong to current user
     // This is an extra safety layer in case Supabase RLS isn't working
@@ -70,6 +75,17 @@ const Customers = () => {
       return compareCustomersByOrder(a, b);
     });
     setCustomers(sorted);
+    } catch (error) {
+      console.error("Customers load error:", error);
+      if (cached.length > 0 && !showDeleted) {
+        return;
+      }
+      toast({
+        title: t("customer.error") || "Error",
+        description: t("entry.errorDesc"),
+        variant: "destructive",
+      });
+    }
   };
 
   // Filter customers based on search query

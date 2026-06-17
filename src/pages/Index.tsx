@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { format } from "date-fns";
 import DateInputField from "@/components/DateInputField";
 import { parseLocalDate } from "@/lib/dateDisplay";
@@ -24,10 +24,13 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Customer, DailyEntry, DailyEntryForm } from "@/types/milk";
 import {
   getCustomers,
-  getCustomersAsync,
+  getEntries,
   getEntriesByDate,
   getUser,
+  normalizeEntryDateStr,
+  refreshCustomersFromServer,
   saveDailyEntries,
+  dailyEntryValuesEqual,
   syncAllUserDataToSupabase,
 } from "@/lib/storage";
 import { useToast } from "@/hooks/use-toast";
@@ -65,7 +68,7 @@ const Index = () => {
         return {
           customerId: customer.id,
           customerName: customer.name,
-          isModified: !!existing,
+          isModified: false,
           isOnVacation: customer.isOnVacation,
           ...buildDualFormEntry(customer, existing),
         };
@@ -78,7 +81,7 @@ const Index = () => {
         milkMode: "standard" as const,
         morningLtr: existing?.morningLtr ?? defaultMorning,
         eveningLtr: existing?.eveningLtr ?? defaultEvening,
-        isModified: !!existing,
+        isModified: false,
         isOnVacation: customer.isOnVacation,
       };
     });
@@ -87,7 +90,18 @@ const Index = () => {
     loadData();
   }, [selectedDate, user?.mobile]);
 
-  const loadData = async () => {
+  useEffect(() => {
+    const onCacheUpdated = () => {
+      loadData({ softRefresh: true });
+    };
+    window.addEventListener("maldhari-cache-updated", onCacheUpdated);
+    return () => window.removeEventListener("maldhari-cache-updated", onCacheUpdated);
+  }, [selectedDate, user?.mobile]);
+
+  const entriesRef = useRef(entries);
+  entriesRef.current = entries;
+
+  const loadData = async (opts?: { softRefresh?: boolean }) => {
     if (!user?.mobile && !getUser()?.mobile) {
       setCustomers([]);
       setEntries([]);
@@ -96,38 +110,48 @@ const Index = () => {
       return;
     }
 
-    setIsLoading(true);
     const cached = getCustomers();
+    const hasUnsavedEdits = entriesRef.current.some((e) => e.isModified);
+    setIsLoading(cached.length === 0 && !opts?.softRefresh);
 
-    // Show cached customers immediately so the page is not blank while Supabase loads
-    if (cached.length > 0) {
+    // Instant UI from phone cache (no error if network is slow)
+    if (cached.length > 0 && !opts?.softRefresh) {
       const sortedCached = [...cached].sort(compareCustomersByOrder);
+      const dateNorm = normalizeEntryDateStr(selectedDate);
+      const localDay = getEntries().filter(
+        (e) => normalizeEntryDateStr(e.date) === dateNorm
+      );
       setCustomers(sortedCached);
-      try {
-        const existingEntries = await getEntriesByDate(selectedDate);
-        setSavedDayEntries(existingEntries);
-        setEntries(buildFormEntries(sortedCached, existingEntries));
-      } catch {
-        setEntries(buildFormEntries(cached, []));
-      }
+      setSavedDayEntries(localDay);
+      setEntries(buildFormEntries(sortedCached, localDay));
+      setIsLoading(false);
     }
 
     try {
-      let allCustomers = await getCustomersAsync();
+      const [allCustomers, existingEntries] = await Promise.all([
+        refreshCustomersFromServer(),
+        getEntriesByDate(selectedDate),
+      ]);
 
-      // One retry for slow network / RLS header timing
-      if (allCustomers.length === 0 && cached.length === 0) {
-        await new Promise((r) => setTimeout(r, 700));
-        allCustomers = await getCustomersAsync();
-      }
-
-      const existingEntries = await getEntriesByDate(selectedDate);
       const sortedCustomers = [...allCustomers].sort(compareCustomersByOrder);
       setSavedDayEntries(existingEntries);
       setCustomers(sortedCustomers);
-      setEntries(buildFormEntries(sortedCustomers, existingEntries));
 
-      // Full sync in background — do not block the daily entry UI
+      if (hasUnsavedEdits && opts?.softRefresh) {
+        setEntries((prev) =>
+          prev.map((formEntry) => {
+            if (formEntry.isModified) return formEntry;
+            const customer = sortedCustomers.find((c) => c.id === formEntry.customerId);
+            if (!customer) return formEntry;
+            const saved = existingEntries.find((e) => e.customerId === formEntry.customerId);
+            const defaults = buildFormEntries([customer], saved ? [saved] : []);
+            return defaults[0] ?? formEntry;
+          })
+        );
+      } else if (!hasUnsavedEdits) {
+        setEntries(buildFormEntries(sortedCustomers, existingEntries));
+      }
+
       syncAllUserDataToSupabase().catch(console.error);
     } catch (error) {
       console.error("Daily entry load error:", error);
@@ -169,6 +193,8 @@ const Index = () => {
 
       const saveScope = entrySaveScopeFromFilter(timeFilter);
       const dailyEntries: DailyEntry[] = [];
+      const isFirstSaveForDay = existingEntries.length === 0;
+
       for (const entry of entries) {
         const existing = existingEntries.find((e) => e.customerId === entry.customerId);
         const customer = customerById.get(entry.customerId);
@@ -179,7 +205,6 @@ const Index = () => {
           customer &&
           !matchesEntryTimeFilter(customer, timeFilter)
         ) {
-          if (existing) dailyEntries.push(existing);
           continue;
         }
 
@@ -190,14 +215,51 @@ const Index = () => {
           saveScope,
           customer
         );
-        if (saved) dailyEntries.push(saved);
+        if (!saved) continue;
+
+        if (isFirstSaveForDay) {
+          dailyEntries.push(saved);
+          continue;
+        }
+
+        if (!existing) {
+          dailyEntries.push(saved);
+          continue;
+        }
+
+        if (!dailyEntryValuesEqual(saved, existing)) {
+          dailyEntries.push(saved);
+        }
+      }
+
+      if (!isFirstSaveForDay && dailyEntries.length === 0) {
+        toast({
+          title: t("entry.saved") || "Saved",
+          description: t("entry.noChangesToSave") || "No changes to save for this date.",
+        });
+        setIsSaving(false);
+        return;
       }
 
       // SUPABASE FIRST: Save to Supabase (awaits completion)
       await saveDailyEntries(selectedDate, dailyEntries);
 
-      setSavedDayEntries(dailyEntries);
-      setEntries((prev) => prev.map((e) => ({ ...e, isModified: true })));
+      const confirmedDay = await getEntriesByDate(selectedDate);
+      const savedIds = new Set(dailyEntries.map((e) => e.customerId));
+      setSavedDayEntries(confirmedDay);
+      setEntries((prev) =>
+        prev.map((e) => {
+          if (!savedIds.has(e.customerId)) return e;
+          const saved = confirmedDay.find((row) => row.customerId === e.customerId);
+          if (!saved) return { ...e, isModified: false };
+          const customer = customerById.get(e.customerId);
+          if (!customer) return { ...e, isModified: false };
+          const refreshed = buildFormEntries([customer], [saved])[0];
+          return refreshed ? { ...refreshed, isModified: false } : { ...e, isModified: false };
+        })
+      );
+
+      syncAllUserDataToSupabase(true).catch(console.error);
 
       const dateObj = parseLocalDate(selectedDate);
       const day = formatNumber(dateObj.getDate(), language);

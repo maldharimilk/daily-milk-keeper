@@ -189,8 +189,8 @@ const IncomeExpensePage = () => {
         periodEndStr = format(endOfYear(dateObj), "yyyy-MM-dd");
       }
 
-      // Load all data in parallel
-      await syncAllUserDataToSupabase().catch(console.error);
+      // Load all data in parallel (sync in background — do not block income screen)
+      syncAllUserDataToSupabase().catch(console.error);
 
       const [entriesData, dairyData, dailyEntriesData] = await Promise.all([
         loadOtherExpenses(),

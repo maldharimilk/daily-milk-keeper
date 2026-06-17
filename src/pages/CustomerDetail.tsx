@@ -107,7 +107,7 @@ const CustomerDetail = () => {
 
   const loadData = async () => {
     if (id) {
-      await syncAllUserDataToSupabase().catch(console.error);
+      syncAllUserDataToSupabase().catch(console.error);
 
       const monthEntries = await getEntriesByCustomerAndMonth(
         id,

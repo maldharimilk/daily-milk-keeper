@@ -1,17 +1,24 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { CreditCard, Check, Crown, Calendar, Zap, QrCode } from "lucide-react";
+import { CreditCard, Check, Crown, Zap, QrCode, Smartphone } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useToast } from "@/hooks/use-toast";
-import { updateUserSubscriptionAsync, isSubscriptionActive, getUserAsync } from "@/lib/storage";
+import { getUserAsync, saveUserAsync } from "@/lib/storage";
 import { supabaseSubscriptionPaymentService } from "@/lib/supabaseService";
 import { formatNumber } from "@/lib/numberUtils";
 import { format } from "date-fns";
 import { RefreshCw } from "lucide-react";
 import { UPIPaymentDialog } from "@/components/UPIPaymentDialog";
+import { SUBSCRIPTION_PLANS } from "@/lib/subscriptionPlans";
+import {
+  getStoreDisplayName,
+  usesStoreBilling,
+  usesUpiSubscription,
+} from "@/lib/subscriptionPlatform";
+import { purchaseAndVerifyStoreSubscription } from "@/lib/storeBillingBridge";
 
 const Subscription = () => {
   const [selectedPlan, setSelectedPlan] = useState<"monthly" | "yearly" | null>(null);
@@ -68,25 +75,19 @@ const Subscription = () => {
     return () => clearInterval(interval);
   }, [user, isAdmin, refreshAuth]);
 
-  const plans = [
-    {
-      id: "monthly" as const,
-      name: t("subscription.monthly"),
-      price: 299,
-      period: "month",
-      icon: Zap,
-      popular: false,
-    },
-    {
-      id: "yearly" as const,
-      name: t("subscription.yearly"),
-      price: 2999,
-      period: "year",
-      icon: Crown,
-      popular: true,
-      savings: "Save 17%",
-    },
-  ];
+  const isWebUpi = usesUpiSubscription();
+  const isStoreBilling = usesStoreBilling();
+  const storeName = getStoreDisplayName();
+
+  const plans = SUBSCRIPTION_PLANS.map((plan) => ({
+    id: plan.id,
+    name: plan.id === "monthly" ? t("subscription.monthly") : t("subscription.yearly"),
+    price: plan.priceInr,
+    period: plan.period,
+    icon: plan.id === "monthly" ? Zap : Crown,
+    popular: !!plan.popular,
+    savings: plan.savingsLabel,
+  }));
 
   const features = [
     t("subscription.unlimitedCustomers"),
@@ -96,8 +97,67 @@ const Subscription = () => {
     t("subscription.multiLanguage"),
   ];
 
-  const handlePlanSelection = (plan: "monthly" | "yearly") => {
+  const handlePlanSelection = async (plan: "monthly" | "yearly") => {
     if (isProcessing) return;
+
+    if (isStoreBilling) {
+      setSelectedPlan(plan);
+      setIsProcessing(true);
+      try {
+        const currentUser = await getUserAsync();
+        if (!currentUser?.mobile) {
+          throw new Error("User not found");
+        }
+
+        const result = await purchaseAndVerifyStoreSubscription(plan, {
+          mobile: currentUser.mobile,
+          email: currentUser.email,
+        });
+
+        if (!result.success || !result.active) {
+          throw new Error(result.error || "Purchase could not be verified");
+        }
+
+        const planDetails = SUBSCRIPTION_PLANS.find((p) => p.id === plan);
+        const expiry = new Date();
+        if (plan === "monthly") {
+          expiry.setMonth(expiry.getMonth() + 1);
+        } else {
+          expiry.setFullYear(expiry.getFullYear() + 1);
+        }
+
+        await saveUserAsync({
+          ...currentUser,
+          subscriptionStatus: "active",
+          subscriptionPlan: plan,
+          subscriptionExpiry: expiry.toISOString(),
+          subscriptionStartDate: new Date().toISOString(),
+        });
+
+        if (refreshAuth) {
+          await refreshAuth();
+        }
+        window.dispatchEvent(new Event("storage"));
+
+        toast({
+          title: t("subscription.success"),
+          description: t("subscription.successDesc"),
+        });
+        navigate("/dashboard", { replace: true });
+      } catch (error) {
+        console.error("Store purchase error:", error);
+        toast({
+          title: t("subscription.error"),
+          description: error instanceof Error ? error.message : t("subscription.errorDesc"),
+          variant: "destructive",
+        });
+      } finally {
+        setIsProcessing(false);
+        setSelectedPlan(null);
+      }
+      return;
+    }
+
     setSelectedPlan(plan);
     setShowUPIDialog(true);
   };
@@ -265,9 +325,14 @@ const Subscription = () => {
           <p className="mt-2 text-xs sm:text-sm text-muted-foreground break-words px-2">
             {t("subscription.description")}
           </p>
-          {user && user.subscriptionStatus !== "active" && (
+          {isWebUpi && user && user.subscriptionStatus !== "active" && (
             <p className="mt-3 text-xs sm:text-sm text-orange-600 dark:text-orange-400 break-words px-2">
-              💡 Payment pending? Click the refresh button above to check approval status.
+              {t("subscription.pendingApprovalHint")}
+            </p>
+          )}
+          {isStoreBilling && (
+            <p className="mt-3 text-xs sm:text-sm text-muted-foreground break-words px-2">
+              {t("subscription.storeBillingNote").replace("{store}", storeName)}
             </p>
           )}
         </div>
@@ -338,6 +403,13 @@ const Subscription = () => {
                         <CreditCard className="mr-2 h-4 w-4 animate-spin flex-shrink-0" />
                         <span className="truncate">{t("subscription.processing")}</span>
                       </>
+                    ) : isStoreBilling ? (
+                      <>
+                        <Smartphone className="mr-2 h-4 w-4 flex-shrink-0" />
+                        <span className="truncate">
+                          {t("subscription.payWithStore").replace("{store}", storeName)}
+                        </span>
+                      </>
                     ) : (
                       <>
                         <QrCode className="mr-2 h-4 w-4 flex-shrink-0" />
@@ -352,13 +424,22 @@ const Subscription = () => {
         </div>
 
         <div className="text-center text-xs sm:text-sm text-muted-foreground px-2 break-words">
-          <p>🔒 Secure UPI payment processing</p>
-          <p className="mt-1">Pay securely via UPI - Instant activation</p>
+          {isWebUpi ? (
+            <>
+              <p>{t("subscription.webSecureNote")}</p>
+              <p className="mt-1">{t("subscription.webActivationNote")}</p>
+            </>
+          ) : (
+            <>
+              <p>{t("subscription.storeSecureNote").replace("{store}", storeName)}</p>
+              <p className="mt-1">{t("subscription.storeActivationNote")}</p>
+            </>
+          )}
         </div>
       </div>
 
-      {/* UPI Payment Dialog */}
-      {selectedPlan && (
+      {/* UPI Payment Dialog — web/PWA only */}
+      {isWebUpi && selectedPlan && (
         <UPIPaymentDialog
           open={showUPIDialog}
           onOpenChange={setShowUPIDialog}

@@ -723,6 +723,31 @@ export const supabaseEntryService = {
     }
   },
 
+  /** Load entries for a single date (daily entry / billing day view). */
+  async getEntriesForDate(date: string): Promise<DailyEntry[]> {
+    if (!isSupabaseConfigured()) return [];
+    const userId = getCurrentUserId();
+    if (!userId) return [];
+
+    try {
+      const { data, error } = await supabase
+        .from("daily_entries")
+        .select("*")
+        .eq("user_id", userId)
+        .eq("date", date)
+        .order("customer_id", { ascending: true });
+
+      if (error) {
+        console.error("Error fetching entries for date:", error);
+        return [];
+      }
+      return (data || []).map((e) => mapEntryRow(e));
+    } catch (error) {
+      console.error("Error fetching entries for date:", error);
+      return [];
+    }
+  },
+
   /** Load entries in a date range (for billing / income summaries). */
   async getEntriesByDateRange(startDate: string, endDate: string): Promise<DailyEntry[]> {
     if (!isSupabaseConfigured()) return [];
@@ -946,6 +971,7 @@ export const supabaseSubscriptionPaymentService = {
           amount,
           transaction_id,
           upi_id,
+          payment_channel: 'upi',
           payment_status: 'pending', // Set to pending for manual approval by admin
           verified_at: null, // Will be set when admin approves
         });
