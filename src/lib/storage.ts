@@ -1,5 +1,6 @@
 import { Customer, DailyEntry, Payment, BillItem, DairyPurchase } from "@/types/milk";
 import { computeCustomerLifetimeBalance } from "@/lib/customerBillUtils";
+import { getPendingBalancesFastFromServer } from "@/lib/billingAggregateService";
 import {
   compactCustomerOrders,
   hasDuplicateOrGappedOrders,
@@ -1559,6 +1560,34 @@ export interface PendingPayment {
  */
 export const getPendingPayments = async (): Promise<PendingPayment[]> => {
   const customers = await getCustomersAsync();
+  const fromServer = await getPendingBalancesFastFromServer();
+
+  if (fromServer) {
+    return fromServer
+      .map((row) => {
+        const customer =
+          customers.find((c) => c.id === row.customerId) ??
+          ({
+            id: row.customerId,
+            name: row.customerName,
+            phone: "",
+            address: "",
+            defaultMorningLtr: 0,
+            defaultEveningLtr: 0,
+            pricePerLtr: 60,
+            createdAt: "",
+          } as Customer);
+
+        return {
+          customer,
+          totalBill: row.totalBill,
+          totalPaid: row.totalPaid,
+          remainingAmount: row.remainingAmount,
+        };
+      })
+      .sort((a, b) => b.remainingAmount - a.remainingAmount);
+  }
+
   const allEntries = await getEntriesAsync();
   const allBillItems = await getBillItemsAsync();
   const allPayments = await getPaymentsAsync();

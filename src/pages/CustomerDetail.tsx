@@ -59,6 +59,10 @@ import {
   isFirstMonthWithData,
 } from "@/lib/customerBillUtils";
 import {
+  getCustomerPeriodSummaryFromServer,
+  type CustomerPeriodSummary,
+} from "@/lib/billingAggregateService";
+import {
   computeMonthMilkAmount,
   getBuffaloPrice,
   getCowPrice,
@@ -77,6 +81,7 @@ const CustomerDetail = () => {
   const [previousBalance, setPreviousBalance] = useState<number>(0);
   const [previousJama, setPreviousJama] = useState<number>(0);
   const [isOpeningMonth, setIsOpeningMonth] = useState(false);
+  const [periodSummary, setPeriodSummary] = useState<CustomerPeriodSummary | null>(null);
   const [currentDate, setCurrentDate] = useState(new Date());
   const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
   const [isSharingWhatsApp, setIsSharingWhatsApp] = useState(false);
@@ -139,31 +144,44 @@ const CustomerDetail = () => {
       );
       setBillItems(monthBillItems);
 
-      const allCustomerEntries = await getEntriesByCustomer(id);
-      const allCustomerBillItems = await getBillItemsByCustomer(id);
+      const summary = await getCustomerPeriodSummaryFromServer(
+        id,
+        currentDate.getFullYear(),
+        currentDate.getMonth() + 1
+      );
+      setPeriodSummary(summary);
 
-      const currentYear = currentDate.getFullYear();
-      const currentMonth = currentDate.getMonth();
+      if (summary) {
+        setPreviousBalance(summary.openingBaki);
+        setPreviousJama(summary.openingJama);
+        setIsOpeningMonth(summary.firstMonthOpening > 0);
+      } else {
+        const allCustomerEntries = await getEntriesByCustomer(id);
+        const allCustomerBillItems = await getBillItemsByCustomer(id);
 
-      setIsOpeningMonth(
-        isFirstMonthWithData(
+        const currentYear = currentDate.getFullYear();
+        const currentMonth = currentDate.getMonth();
+
+        setIsOpeningMonth(
+          isFirstMonthWithData(
+            currentYear,
+            currentMonth,
+            allCustomerEntries,
+            allCustomerBillItems
+          )
+        );
+
+        const carry = computeCarryForwardBeforeMonth(
+          customer!,
           currentYear,
           currentMonth,
           allCustomerEntries,
-          allCustomerBillItems
-        )
-      );
-
-      const carry = computeCarryForwardBeforeMonth(
-        customer!,
-        currentYear,
-        currentMonth,
-        allCustomerEntries,
-        allCustomerBillItems,
-        customerPayments
-      );
-      setPreviousBalance(carry.previousBalance);
-      setPreviousJama(carry.previousJama);
+          allCustomerBillItems,
+          customerPayments
+        );
+        setPreviousBalance(carry.previousBalance);
+        setPreviousJama(carry.previousJama);
+      }
     }
   };
 
@@ -265,57 +283,70 @@ const CustomerDetail = () => {
     );
   }
 
-  // Calculate totals from ALL entries for this customer (using state)
-  const allCustomerEntries = entries;
-  const totalLiters = entries.reduce((sum, e) => sum + e.totalLtr, 0);
+  // Calculate totals — prefer precomputed period summary from DB
+  const totalLiters = periodSummary
+    ? periodSummary.totalMilkLiters
+    : entries.reduce((sum, e) => sum + e.totalLtr, 0);
   const pricePerLtr = getCustomerPriceForMonth(
     customer,
     currentDate.getFullYear(),
     currentDate.getMonth()
   );
-  const milkAmount = computeMonthMilkAmount(
-    allCustomerEntries,
-    customer,
-    currentDate.getFullYear(),
-    currentDate.getMonth()
-  );
-  
-  // Calculate total from bill items
-  const billItemsTotal = billItems.reduce((sum, item) => sum + item.totalAmount, 0);
-  
-  // Get opening balance (Baki Rakam) from customer - initial balance from old notebook
-  // Only include in first month (when there's no previous balance carried forward)
-  const openingBalance = customer?.openingBalance || 0;
-  const isFirstMonth = isOpeningMonth && (entries.length > 0 || billItems.length > 0);
-  
-  // Total bill = Baki carried forward + this month − Jama (advance credit) carried forward
-  const totalAmount = Math.max(
-    0,
-    previousBalance +
-      milkAmount +
-      billItemsTotal +
-      (isFirstMonth ? openingBalance : 0) -
-      previousJama
-  );
+  const milkAmount = periodSummary
+    ? periodSummary.milkAmount
+    : computeMonthMilkAmount(
+        entries,
+        customer,
+        currentDate.getFullYear(),
+        currentDate.getMonth()
+      );
 
-  // Calculate total paid for THIS MONTH ONLY (not all payments)
-  // Payments must be filtered by current month to prevent double counting
+  const billItemsTotal = periodSummary
+    ? periodSummary.billItemsAmount
+    : billItems.reduce((sum, item) => sum + item.totalAmount, 0);
+
+  const openingBalance = periodSummary?.firstMonthOpening
+    ? periodSummary.firstMonthOpening
+    : customer?.openingBalance || 0;
+  const isFirstMonth =
+    periodSummary != null
+      ? periodSummary.firstMonthOpening > 0
+      : isOpeningMonth && (entries.length > 0 || billItems.length > 0);
+
+  const totalAmount = periodSummary
+    ? periodSummary.monthDue
+    : Math.max(
+        0,
+        previousBalance +
+          milkAmount +
+          billItemsTotal +
+          (isFirstMonth ? openingBalance : 0) -
+          previousJama
+      );
+
   const currentYear = currentDate.getFullYear();
   const currentMonth = currentDate.getMonth();
   const currentMonthPayments = payments.filter((p) => {
     const paymentDate = new Date(p.date.slice(0, 10) + "T12:00:00");
     return paymentDate.getFullYear() === currentYear && paymentDate.getMonth() === currentMonth;
   });
-  
-  // Total paid for this month only (each payment counted only once in its specific month)
-  const totalPaid = currentMonthPayments.reduce((sum, p) => sum + p.amount, 0);
-  
-  const remainingAmount = Math.max(0, totalAmount - totalPaid);
-  const jamaAmount = Math.max(0, totalPaid - totalAmount);
-  const carryForwardForPdf = Math.max(
-    0,
-    previousBalance + (isFirstMonth ? openingBalance : 0) - previousJama
-  );
+
+  const totalPaid = periodSummary
+    ? periodSummary.paymentsAmount
+    : currentMonthPayments.reduce((sum, p) => sum + p.amount, 0);
+
+  const remainingAmount = periodSummary
+    ? periodSummary.closingBaki
+    : Math.max(0, totalAmount - totalPaid);
+  const jamaAmount = periodSummary
+    ? periodSummary.closingJama
+    : Math.max(0, totalPaid - totalAmount);
+  const carryForwardForPdf = periodSummary
+    ? Math.max(
+        0,
+        periodSummary.openingBaki + periodSummary.firstMonthOpening - periodSummary.openingJama
+      )
+    : Math.max(0, previousBalance + (isFirstMonth ? openingBalance : 0) - previousJama);
 
   const handleDeleteBillItem = async (itemId: string) => {
     if (confirm(t("billItem.confirmDelete") || "Are you sure you want to delete this item?")) {

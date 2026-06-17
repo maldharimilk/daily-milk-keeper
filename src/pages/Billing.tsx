@@ -23,6 +23,12 @@ import {
   getPendingPayments,
   PendingPayment,
 } from "@/lib/storage";
+import {
+  getBillingPeriodTotalsFromServer,
+  getPaymentsPeriodTotalFromServer,
+  getBillingMonthTotalsFromPeriodSummaries,
+  getBillingYearTotalsFromPeriodSummaries,
+} from "@/lib/billingAggregateService";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { formatNumber, formatDecimal } from "@/lib/numberUtils";
 import { monthDateRange, translateMonthName } from "@/lib/dayUtils";
@@ -98,8 +104,22 @@ const Billing = () => {
     const month = dateObj.getMonth();
     const { start, end } = monthDateRange(year, month);
 
-    const monthEntries = await getEntriesByDateRangeAsync(start, end);
+    const fromPeriodSummaries = await getBillingMonthTotalsFromPeriodSummaries(year, month + 1);
+    if (fromPeriodSummaries) {
+      setMonthlyTotal({
+        liters: fromPeriodSummaries.totalLiters,
+        amount: fromPeriodSummaries.totalAmount,
+      });
+      return;
+    }
 
+    const fromServer = await getBillingPeriodTotalsFromServer(start, end);
+    if (fromServer) {
+      setMonthlyTotal({ liters: fromServer.totalLiters, amount: fromServer.totalAmount });
+      return;
+    }
+
+    const monthEntries = await getEntriesByDateRangeAsync(start, end);
     const allCustomers = await getCustomersForEntryLookup(monthEntries.map((e) => e.customerId));
     let totalLiters = 0;
     let totalAmount = 0;
@@ -118,8 +138,30 @@ const Billing = () => {
   const loadYearlyData = async () => {
     const dateObj = new Date(selectedDate + "T12:00:00");
     const year = dateObj.getFullYear();
+    const start = `${year}-01-01`;
+    const end = `${year}-12-31`;
 
-    const yearEntries = await getEntriesByDateRangeAsync(`${year}-01-01`, `${year}-12-31`);
+    const fromPeriodSummaries = await getBillingYearTotalsFromPeriodSummaries(year);
+    if (fromPeriodSummaries) {
+      setYearlyTotal(fromPeriodSummaries);
+      return;
+    }
+
+    const [fromServer, paymentsFromServer] = await Promise.all([
+      getBillingPeriodTotalsFromServer(start, end),
+      getPaymentsPeriodTotalFromServer(start, end),
+    ]);
+
+    if (fromServer) {
+      setYearlyTotal({
+        liters: fromServer.totalLiters,
+        amount: fromServer.totalAmount,
+        payments: paymentsFromServer ?? 0,
+      });
+      if (paymentsFromServer != null) return;
+    }
+
+    const yearEntries = await getEntriesByDateRangeAsync(start, end);
 
     const allCustomers = await getCustomersForEntryLookup(yearEntries.map((e) => e.customerId));
     let totalLiters = 0;
