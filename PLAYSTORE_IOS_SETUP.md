@@ -22,7 +22,9 @@ Do not show direct UPI for app subscription inside Play Store or App Store build
 1. Create app in Google Play Console.
 2. Monetize, Products, Subscriptions: `maldhari_monthly` (299/month), `maldhari_yearly` (2999/year).
 3. Link Google Merchant account.
-4. Privacy policy URL on your site.
+4. Privacy policy URL: **https://maldhari.in/privacy** (required in Play Console).
+5. Terms (recommended): **https://maldhari.in/terms**
+6. Contact / support email: **maldhari.in@gmail.com** (also on https://maldhari.in/contact)
 
 ### Flutter WebView bridge
 

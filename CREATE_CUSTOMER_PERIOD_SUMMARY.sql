@@ -265,6 +265,11 @@ DROP TRIGGER IF EXISTS trg_period_summary_entries ON daily_entries;
 DROP TRIGGER IF EXISTS trg_period_summary_payments ON payments;
 DROP TRIGGER IF EXISTS trg_period_summary_bill_items ON bill_items;
 
+-- Idempotent: drop primary triggers before recreate (safe to re-run this file)
+DROP TRIGGER IF EXISTS trg_billing_primary_entries ON daily_entries;
+DROP TRIGGER IF EXISTS trg_billing_primary_payments ON payments;
+DROP TRIGGER IF EXISTS trg_billing_primary_bill_items ON bill_items;
+
 CREATE TRIGGER trg_billing_primary_entries
   AFTER INSERT OR UPDATE OR DELETE ON daily_entries
   FOR EACH ROW EXECUTE FUNCTION billing_primary_writer_after_change();

@@ -1,5 +1,4 @@
 import { Link, Navigate } from "react-router-dom";
-import { useEffect } from "react";
 import { 
   Milk, 
   Users, 
@@ -10,18 +9,19 @@ import {
   Cloud, 
   Shield, 
   Zap, 
-  CheckCircle2, 
   ArrowRight,
-  Droplets,
-  Wallet,
   TrendingUp,
+  Globe,
+  MessageCircle,
   FileText,
-  Globe
+  IndianRupee,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { useAuth } from "@/contexts/AuthContext";
+import MarketingFooter from "@/components/MarketingFooter";
+import { SUBSCRIPTION_PLANS } from "@/lib/subscriptionPlans";
 
 const Home = () => {
   const { isAuthenticated } = useAuth();
@@ -67,11 +67,18 @@ const Home = () => {
       bgColor: "bg-pink-50",
     },
     {
-      icon: Cloud,
-      title: "Cloud Sync",
-      description: "Your data is safely stored in the cloud. Never lose your records, access from any device.",
-      color: "text-cyan-600",
-      bgColor: "bg-cyan-50",
+      icon: FileText,
+      title: "PDF Bills & WhatsApp",
+      description: "Generate monthly bills as PDF and share with customers on WhatsApp in one tap.",
+      color: "text-amber-600",
+      bgColor: "bg-amber-50",
+    },
+    {
+      icon: MessageCircle,
+      title: "Customer Bill Links",
+      description: "Customers can view their bill online via a secure link—no app install needed.",
+      color: "text-indigo-600",
+      bgColor: "bg-indigo-50",
     },
   ];
 
@@ -99,7 +106,27 @@ const Home = () => {
   ];
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-background via-background to-primary/5">
+    <div className="min-h-screen bg-gradient-to-b from-background via-background to-primary/5 flex flex-col">
+      {/* Top nav */}
+      <header className="sticky top-0 z-50 border-b border-border/60 bg-background/80 backdrop-blur-md">
+        <div className="container flex items-center justify-between gap-4 px-4 py-3">
+          <Link to="/" className="flex items-center gap-2 font-heading font-bold">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+              <Milk className="h-4 w-4" />
+            </div>
+            Maldhari
+          </Link>
+          <nav className="hidden sm:flex items-center gap-6 text-sm text-muted-foreground">
+            <a href="#features" className="hover:text-foreground transition-colors">Features</a>
+            <a href="#pricing" className="hover:text-foreground transition-colors">Pricing</a>
+            <Link to="/contact" className="hover:text-foreground transition-colors">Contact</Link>
+          </nav>
+          <Button asChild size="sm">
+            <Link to="/login">Sign in</Link>
+          </Button>
+        </div>
+      </header>
+
       {/* Hero Section */}
       <section className="relative overflow-hidden">
         <div className="absolute inset-0 bg-grid-pattern opacity-5"></div>
@@ -119,8 +146,8 @@ const Home = () => {
             </h1>
             
             <p className="mb-10 text-lg text-muted-foreground sm:text-xl md:text-2xl max-w-2xl mx-auto leading-relaxed">
-              Streamline your dairy operations with our comprehensive milk management platform. 
-              Track customers, manage billing, and grow your business effortlessly.
+              Daily milk entry, customer billing, UPI payments tracking, and PDF bills—built for
+              Gujarati dairy vendors who want speed and simplicity.
             </p>
 
             <div className="flex flex-col sm:flex-row items-center justify-center gap-4 mb-12">
@@ -166,7 +193,7 @@ const Home = () => {
       </section>
 
       {/* Features Section */}
-      <section className="py-20 sm:py-24 lg:py-28 bg-card/50">
+      <section id="features" className="py-20 sm:py-24 lg:py-28 bg-card/50 scroll-mt-16">
         <div className="container px-4">
           <div className="mx-auto max-w-2xl text-center mb-16">
             <h2 className="text-3xl sm:text-4xl lg:text-5xl font-heading font-bold mb-4">
@@ -279,6 +306,54 @@ const Home = () => {
         </div>
       </section>
 
+      {/* Pricing */}
+      <section id="pricing" className="py-20 sm:py-24 bg-card/50 scroll-mt-16">
+        <div className="container px-4">
+          <div className="mx-auto max-w-2xl text-center mb-12">
+            <h2 className="text-3xl sm:text-4xl font-heading font-bold mb-4">Simple pricing</h2>
+            <p className="text-lg text-muted-foreground">
+              One app for your dairy. No per-customer limit. Gujarati + English.
+            </p>
+          </div>
+          <div className="grid gap-6 sm:grid-cols-2 max-w-2xl mx-auto">
+            {SUBSCRIPTION_PLANS.map((plan) => (
+              <Card
+                key={plan.id}
+                className={`border-2 ${plan.popular ? "border-primary shadow-lg" : "border-border"}`}
+              >
+                <CardHeader>
+                  {plan.popular && (
+                    <Badge className="w-fit mb-2">Best value</Badge>
+                  )}
+                  <CardTitle className="font-heading capitalize">{plan.period}ly plan</CardTitle>
+                  <CardDescription>
+                    {plan.period === "year" ? "Billed once per year" : "Billed every month"}
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <div className="flex items-baseline gap-1 mb-6">
+                    <IndianRupee className="h-6 w-6 text-primary" />
+                    <span className="text-4xl font-bold font-heading">{plan.priceInr}</span>
+                    <span className="text-muted-foreground">/ {plan.period}</span>
+                  </div>
+                  {plan.savingsLabel && (
+                    <p className="text-sm text-green-600 font-medium mb-4">{plan.savingsLabel}</p>
+                  )}
+                  <Button asChild className="w-full">
+                    <Link to="/login">Get started</Link>
+                  </Button>
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+          <p className="text-center text-sm text-muted-foreground mt-8 max-w-lg mx-auto">
+            Web users pay via UPI. Play Store and App Store users subscribe through Google or Apple.
+            See our{" "}
+            <Link to="/terms" className="text-primary hover:underline">Terms</Link> for details.
+          </p>
+        </div>
+      </section>
+
       {/* CTA Section */}
       <section className="py-20 sm:py-24 lg:py-28">
         <div className="container px-4">
@@ -325,27 +400,7 @@ const Home = () => {
         </div>
       </section>
 
-      {/* Footer */}
-      <footer className="border-t border-border bg-card/50 py-12">
-        <div className="container px-4">
-          <div className="mx-auto max-w-4xl">
-            <div className="flex flex-col items-center gap-4">
-              <div className="flex items-center gap-2">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary text-primary-foreground">
-                  <Milk className="h-5 w-5" />
-                </div>
-                <span className="font-heading text-xl font-bold">Maldhari</span>
-              </div>
-              <p className="text-sm text-muted-foreground text-center">
-                © {new Date().getFullYear()} Maldhari Milk Management. All rights reserved.
-              </p>
-              <p className="text-sm text-muted-foreground text-center">
-                <span className="font-bold">Powered by</span> Jograna Ghanshyambhai Samtabhai
-              </p>
-            </div>
-          </div>
-        </div>
-      </footer>
+      <MarketingFooter />
     </div>
   );
 };

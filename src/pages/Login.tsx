@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, Link } from "react-router-dom";
 import { Phone, User as UserIcon, Milk, Languages, ArrowLeft, Lock, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -507,7 +507,7 @@ const Login = () => {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-primary/5 via-background to-accent/5 p-2 sm:p-4">
+    <div className="flex min-h-screen flex-col items-center justify-center bg-gradient-to-br from-primary/5 via-background to-accent/5 p-2 sm:p-4">
       <Card className="w-full max-w-md shadow-lg mx-2 sm:mx-auto">
         <CardHeader className="space-y-1 text-center px-4 sm:px-6 pt-4 sm:pt-6">
           <div className="mx-auto mb-3 sm:mb-4 flex h-12 w-12 sm:h-16 sm:w-16 items-center justify-center rounded-full bg-primary text-primary-foreground">
@@ -888,6 +888,12 @@ const Login = () => {
           </div>
         </CardContent>
       </Card>
+      <p className="mt-6 text-center text-xs text-muted-foreground max-w-md px-4">
+        By signing in you agree to our{" "}
+        <Link to="/terms" className="text-primary hover:underline">Terms</Link>
+        {" "}and{" "}
+        <Link to="/privacy" className="text-primary hover:underline">Privacy Policy</Link>.
+      </p>
     </div>
   );
 };

@@ -15,6 +15,11 @@ import Login from "./pages/Login";
 import NotFound from "./pages/NotFound";
 
 // Lazy load pages for better performance (code splitting)
+const Home = lazy(() => import("./pages/Home"));
+const PrivacyPolicy = lazy(() => import("./pages/legal/PrivacyPolicy"));
+const TermsOfService = lazy(() => import("./pages/legal/TermsOfService"));
+const CookiePolicy = lazy(() => import("./pages/legal/CookiePolicy"));
+const Contact = lazy(() => import("./pages/Contact"));
 const Index = lazy(() => import("./pages/Index"));
 const Customers = lazy(() => import("./pages/Customers"));
 const CustomerDetail = lazy(() => import("./pages/CustomerDetail"));
@@ -45,8 +50,47 @@ const App = () => (
           <ErrorBoundary>
           <BrowserRouter>
             <Routes>
-              <Route path="/" element={<Login />} />
+              <Route
+                path="/"
+                element={
+                  <Suspense fallback={<PageLoader />}>
+                    <Home />
+                  </Suspense>
+                }
+              />
               <Route path="/login" element={<Login />} />
+              <Route
+                path="/privacy"
+                element={
+                  <Suspense fallback={<PageLoader />}>
+                    <PrivacyPolicy />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/terms"
+                element={
+                  <Suspense fallback={<PageLoader />}>
+                    <TermsOfService />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/cookies"
+                element={
+                  <Suspense fallback={<PageLoader />}>
+                    <CookiePolicy />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/contact"
+                element={
+                  <Suspense fallback={<PageLoader />}>
+                    <Contact />
+                  </Suspense>
+                }
+              />
               <Route
                 path="/subscription"
                 element={
