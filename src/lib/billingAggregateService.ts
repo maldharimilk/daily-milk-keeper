@@ -140,7 +140,7 @@ export async function getCustomerPeriodSummaryFromServer(
   return parsePeriodSummaryRow(row as Record<string, unknown>);
 }
 
-/** Fast pending list from customer_balance cache (one query). */
+/** Fast pending list — latest period closing_baki per customer (includes current month unpaid). */
 export async function getPendingBalancesFastFromServer(): Promise<PendingBalanceRow[] | null> {
   if (!isSupabaseConfigured()) return null;
 

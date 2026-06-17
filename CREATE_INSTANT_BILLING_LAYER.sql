@@ -331,18 +331,36 @@ BEGIN
   END IF;
 
   RETURN QUERY
+  WITH latest AS (
+    SELECT DISTINCT ON (s.customer_id)
+      s.customer_id,
+      s.closing_baki,
+      s.closing_jama
+    FROM customer_period_summary s
+    WHERE s.user_id = v_user_id
+    ORDER BY s.customer_id, s.year DESC, s.month DESC
+  ),
+  paid AS (
+    SELECT
+      s.customer_id,
+      COALESCE(SUM(s.payments_amount), 0) AS total_paid
+    FROM customer_period_summary s
+    WHERE s.user_id = v_user_id
+    GROUP BY s.customer_id
+  )
   SELECT
-    cb.customer_id,
+    l.customer_id,
     c.name,
-    cb.total_bill,
-    cb.total_paid,
-    cb.remaining_amount
-  FROM customer_balance cb
-  INNER JOIN customers c ON c.id = cb.customer_id AND c.user_id = cb.user_id
-  WHERE cb.user_id = v_user_id
-    AND cb.remaining_amount > 0
+    (p.total_paid + l.closing_baki - l.closing_jama)::DECIMAL AS total_bill,
+    p.total_paid,
+    l.closing_baki AS remaining_amount
+  FROM latest l
+  INNER JOIN customers c
+    ON c.id = l.customer_id AND c.user_id = v_user_id
+  INNER JOIN paid p ON p.customer_id = l.customer_id
+  WHERE l.closing_baki > 0
     AND c.deleted_at IS NULL
-  ORDER BY cb.remaining_amount DESC;
+  ORDER BY l.closing_baki DESC;
 END;
 $$;
 

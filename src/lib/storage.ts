@@ -1560,39 +1560,11 @@ export interface PendingPayment {
  */
 export const getPendingPayments = async (): Promise<PendingPayment[]> => {
   const customers = await getCustomersAsync();
-  const fromServer = await getPendingBalancesFastFromServer();
-
-  if (fromServer) {
-    return fromServer
-      .map((row) => {
-        const customer =
-          customers.find((c) => c.id === row.customerId) ??
-          ({
-            id: row.customerId,
-            name: row.customerName,
-            phone: "",
-            address: "",
-            defaultMorningLtr: 0,
-            defaultEveningLtr: 0,
-            pricePerLtr: 60,
-            createdAt: "",
-          } as Customer);
-
-        return {
-          customer,
-          totalBill: row.totalBill,
-          totalPaid: row.totalPaid,
-          remainingAmount: row.remainingAmount,
-        };
-      })
-      .sort((a, b) => b.remainingAmount - a.remainingAmount);
-  }
-
   const allEntries = await getEntriesAsync();
   const allBillItems = await getBillItemsAsync();
   const allPayments = await getPaymentsAsync();
 
-  const pendingPayments: PendingPayment[] = [];
+  const pendingByCustomerId = new Map<string, PendingPayment>();
 
   for (const customer of customers) {
     const customerEntries = allEntries.filter((e) => e.customerId === customer.id);
@@ -1607,7 +1579,7 @@ export const getPendingPayments = async (): Promise<PendingPayment[]> => {
     );
 
     if (remainingAmount > 0) {
-      pendingPayments.push({
+      pendingByCustomerId.set(customer.id, {
         customer,
         totalBill,
         totalPaid,
@@ -1616,7 +1588,40 @@ export const getPendingPayments = async (): Promise<PendingPayment[]> => {
     }
   }
 
-  return pendingPayments.sort((a, b) => b.remainingAmount - a.remainingAmount);
+  const fromServer = await getPendingBalancesFastFromServer();
+
+  if (fromServer?.length) {
+    for (const row of fromServer) {
+      const customer =
+        customers.find((c) => c.id === row.customerId) ??
+        ({
+          id: row.customerId,
+          name: row.customerName,
+          phone: "",
+          address: "",
+          defaultMorningLtr: 0,
+          defaultEveningLtr: 0,
+          pricePerLtr: 60,
+          createdAt: "",
+        } as Customer);
+
+      const serverPending: PendingPayment = {
+        customer,
+        totalBill: row.totalBill,
+        totalPaid: row.totalPaid,
+        remainingAmount: row.remainingAmount,
+      };
+
+      const clientPending = pendingByCustomerId.get(row.customerId);
+      if (!clientPending || serverPending.remainingAmount > clientPending.remainingAmount) {
+        pendingByCustomerId.set(row.customerId, serverPending);
+      }
+    }
+  }
+
+  return [...pendingByCustomerId.values()].sort(
+    (a, b) => b.remainingAmount - a.remainingAmount
+  );
 };
 
 // ============================================
