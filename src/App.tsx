@@ -19,6 +19,7 @@ const Home = lazy(() => import("./pages/Home"));
 const PrivacyPolicy = lazy(() => import("./pages/legal/PrivacyPolicy"));
 const TermsOfService = lazy(() => import("./pages/legal/TermsOfService"));
 const CookiePolicy = lazy(() => import("./pages/legal/CookiePolicy"));
+const DeleteAccount = lazy(() => import("./pages/legal/DeleteAccount"));
 const Contact = lazy(() => import("./pages/Contact"));
 const Index = lazy(() => import("./pages/Index"));
 const Customers = lazy(() => import("./pages/Customers"));
@@ -80,6 +81,14 @@ const App = () => (
                 element={
                   <Suspense fallback={<PageLoader />}>
                     <CookiePolicy />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/delete-account"
+                element={
+                  <Suspense fallback={<PageLoader />}>
+                    <DeleteAccount />
                   </Suspense>
                 }
               />

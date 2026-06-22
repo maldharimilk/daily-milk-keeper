@@ -79,8 +79,14 @@ const PrivacyPolicy = () => (
     </p>
 
     <h2>8. Your rights</h2>
-    <p>You may request access, correction, or deletion of your account data by contacting us. Indian
-      users may also have rights under applicable data protection laws.</p>
+    <p>
+      You may request access, correction, or deletion of your account data by contacting us or using
+      our{" "}
+      <Link to="/delete-account" className="text-primary hover:underline">
+        account deletion page
+      </Link>
+      . Indian users may also have rights under applicable data protection laws.
+    </p>
 
     <h2>9. Children</h2>
     <p>

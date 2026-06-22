@@ -57,6 +57,11 @@ const MarketingFooter = () => (
                     Cookie Policy
                   </Link>
                 </li>
+                <li>
+                  <Link to="/delete-account" className="hover:text-foreground transition-colors">
+                    Delete account
+                  </Link>
+                </li>
               </ul>
             </div>
           </div>

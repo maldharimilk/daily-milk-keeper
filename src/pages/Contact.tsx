@@ -71,8 +71,11 @@ const Contact = () => (
       </div>
 
       <p className="text-sm text-muted-foreground mt-8">
-        For account deletion or data export requests, email us from the mobile number registered on
-        your account so we can verify ownership.
+        For account deletion or data export requests, see our{" "}
+        <Link to="/delete-account" className="text-primary hover:underline">
+          Delete account page
+        </Link>{" "}
+        or email us from the mobile number registered on your account so we can verify ownership.
       </p>
     </main>
 
