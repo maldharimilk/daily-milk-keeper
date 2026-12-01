@@ -16,12 +16,12 @@ import { addPayment } from "@/lib/storage";
 import { useToast } from "@/hooks/use-toast";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { formatNumber } from "@/lib/numberUtils";
-import { format } from "date-fns";
 
 interface AddPaymentDialogProps {
   customerId: string;
   customerName: string;
   remainingAmount: number;
+  defaultDate: string;
   onPaymentAdded: () => void;
 }
 
@@ -29,11 +29,13 @@ const AddPaymentDialog = ({
   customerId,
   customerName,
   remainingAmount,
+  defaultDate,
   onPaymentAdded,
 }: AddPaymentDialogProps) => {
   const [open, setOpen] = useState(false);
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
+  const [date, setDate] = useState(defaultDate);
   const { toast } = useToast();
   const { t, language } = useLanguage();
 
@@ -54,7 +56,7 @@ const AddPaymentDialog = ({
       id: crypto.randomUUID(),
       customerId,
       amount: parsedAmount,
-      date: format(new Date(), "yyyy-MM-dd"),
+      date,
       note: note.trim() || undefined,
       createdAt: new Date().toISOString(),
     };
@@ -78,11 +80,18 @@ const AddPaymentDialog = ({
 
     setAmount("");
     setNote("");
+    setDate(defaultDate);
     setOpen(false);
   };
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (nextOpen) setDate(defaultDate);
+        setOpen(nextOpen);
+      }}
+    >
       <DialogTrigger asChild>
         <Button className="gap-2 bg-green-600 hover:bg-green-700">
           <Plus className="h-4 w-4" />
@@ -110,6 +119,18 @@ const AddPaymentDialog = ({
                 {t("payment.pending")}: ₹{formatNumber(remainingAmount, language)}
               </p>
             )}
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="payment-date" className="text-sm">{t("billing.date")}</Label>
+            <Input
+              id="payment-date"
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              required
+              className="h-10 sm:h-11 text-sm sm:text-base"
+            />
           </div>
 
           <div className="space-y-2">

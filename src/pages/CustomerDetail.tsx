@@ -567,12 +567,14 @@ const CustomerDetail = () => {
             <AddBillItemDialog
               customerId={customer.id}
               customerName={customer.name}
+              defaultDate={format(currentDate, "yyyy-MM-dd")}
               onItemAdded={loadData}
             />
             <AddPaymentDialog
               customerId={customer.id}
               customerName={customer.name}
               remainingAmount={remainingAmount}
+              defaultDate={format(currentDate, "yyyy-MM-dd")}
               onPaymentAdded={loadData}
             />
           </div>

@@ -16,17 +16,18 @@ import { addBillItem } from "@/lib/storage";
 import { useToast } from "@/hooks/use-toast";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { formatNumber } from "@/lib/numberUtils";
-import { format } from "date-fns";
 
 interface AddBillItemDialogProps {
   customerId: string;
   customerName: string;
+  defaultDate: string;
   onItemAdded: () => void;
 }
 
 const AddBillItemDialog = ({
   customerId,
   customerName,
+  defaultDate,
   onItemAdded,
 }: AddBillItemDialogProps) => {
   const [open, setOpen] = useState(false);
@@ -35,6 +36,7 @@ const AddBillItemDialog = ({
   const [unit, setUnit] = useState("kg");
   const [pricePerUnit, setPricePerUnit] = useState("");
   const [note, setNote] = useState("");
+  const [date, setDate] = useState(defaultDate);
   const { toast } = useToast();
   const { t, language } = useLanguage();
 
@@ -81,7 +83,7 @@ const AddBillItemDialog = ({
       unit: unit.trim() || "kg",
       pricePerUnit: parsedPrice,
       totalAmount,
-      date: format(new Date(), "yyyy-MM-dd"),
+      date,
       note: note.trim() || undefined,
       createdAt: new Date().toISOString(),
     };
@@ -108,11 +110,18 @@ const AddBillItemDialog = ({
     setUnit("kg");
     setPricePerUnit("");
     setNote("");
+    setDate(defaultDate);
     setOpen(false);
   };
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (nextOpen) setDate(defaultDate);
+        setOpen(nextOpen);
+      }}
+    >
       <DialogTrigger asChild>
         <Button variant="outline" className="gap-2">
           <Plus className="h-4 w-4" />
@@ -135,6 +144,18 @@ const AddBillItemDialog = ({
           <div className="rounded-lg bg-muted p-3 sm:p-4">
             <p className="text-xs sm:text-sm text-muted-foreground break-words">{t("billItem.customer")}</p>
             <p className="font-semibold text-sm sm:text-base break-words mt-1">{customerName}</p>
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="bill-item-date" className="text-sm">{t("billing.date")}</Label>
+            <Input
+              id="bill-item-date"
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              required
+              className="h-10 sm:h-11 text-sm sm:text-base"
+            />
           </div>
 
           <div className="space-y-2">
